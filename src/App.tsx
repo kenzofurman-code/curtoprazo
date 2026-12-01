@@ -16,6 +16,8 @@ import { requestWeeklyAnalysis } from './weeklyAnalysis';
 import { snapshotImport, pendingComparisonDiffs } from './importComparison';
 import type { ImportSnapshot } from './importComparison';
 import { finalizePlanningWeek, reopenPlanningWeek, ClosedNextWeekError } from './weekClosure';
+import { indexPlanningDependencies } from './planningSuccessors';
+import PlanningRowPopover from './PlanningRowPopover';
 
 declare global {
   interface Window {
@@ -340,6 +342,14 @@ const isParentBudgetItem = (item) => {
   if (item.isParent !== undefined) return !!item.isParent;
   return slugify(item.service || item.activityName || '') === slugify(item.macro || item.sectionId || '');
 };
+
+type PlanningRowAction = {
+  kind: 'edit-extra' | 'successors';
+  taskId: string;
+  anchor: HTMLButtonElement;
+};
+
+const planningRowActionClass = 'grid size-5 shrink-0 cursor-pointer place-items-center rounded-full border border-slate-300 text-slate-600 hover:border-indigo-500 hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600';
 
 const getFamiliesWithBudgetChildren = (items) => new Set(
   (Array.isArray(items) ? items : [])
@@ -1245,6 +1255,8 @@ const App = () => {
   const [isAddingManual, setIsAddingManual] = useState<boolean>(false);
   const [manualServiceName, setManualServiceName] = useState<string>('');
   const [manualFloor, setManualFloor] = useState<string>('');
+  const [planningRowAction, setPlanningRowAction] = useState<PlanningRowAction | null>(null);
+  const [rowActionSaving, setRowActionSaving] = useState(false);
 
   // Estados para Detalhamento PPC
   const [ppcSelectedContractors, setPpcSelectedContractors] = useState<string[]>([]);
@@ -2727,6 +2739,33 @@ const App = () => {
 
   const currentWeekId = toLocalDateString(currentWeekStart);
   const weeklyTasks = useMemo(() => planning.filter(t => t.weekId === currentWeekId), [planning, currentWeekId]);
+  const nextPlanningWeekId = toLocalDateString(addDays(currentWeekStart, 7));
+  const nextWeekTasks = useMemo(() => (
+    activeTab === 'planning' ? planning.filter(task => task.weekId === nextPlanningWeekId) : []
+  ), [activeTab, planning, nextPlanningWeekId]);
+  const nextWeekActivityIds = useMemo(() => new Set(nextWeekTasks.map(task => task.itemId)), [nextWeekTasks]);
+  const isNextWeekClosed = nextWeekTasks.some(task => task.finalized) || ppcHistory.some(record => record.weekId === nextPlanningWeekId && !record.isReopened);
+  const planningDependencies = useMemo(() => (
+    activeTab === 'planning' && isProjectHydrated
+      ? indexPlanningDependencies(cronogramaInicial, getBudgetFamilyKey, isParentBudgetItem)
+      : null
+  ), [activeTab, isProjectHydrated, cronogramaInicial]);
+  const releasedByTask = useMemo(() => {
+    const released = new Map<string, ReturnType<NonNullable<typeof planningDependencies>['releasedBy']>>();
+    if (!planningDependencies) return released;
+    const completed = weeklyTasks.filter(task => !task.isManual && getTaskAccumulatedProgress(task) >= 100);
+    const completedIds = new Set(completed.map(task => task.itemId));
+    const getProgress = (activity) => completedIds.has(activity.id) ? 100 : getActivityProgressFromFloors(activity, allFloorsData);
+    for (const task of completed) {
+      const candidates = planningDependencies.releasedBy(task.itemId, getProgress)
+        .filter(activity => nextWeekActivityIds.has(activity.id) || getProgress(activity) < 100);
+      if (candidates.length) released.set(task.id, candidates);
+    }
+    return released;
+  }, [planningDependencies, weeklyTasks, allFloorsData, nextWeekActivityIds]);
+
+  useEffect(() => { setPlanningRowAction(null); }, [activeTab, selectedProjectId, currentWeekId]);
+
   const isCorrectionWeek = (weekId) => editingFinalizedWeekId === weekId || ppcHistory.some(record => record.weekId === weekId && record.isReopened);
   const isWeekBeingEdited = isCorrectionWeek(currentWeekId);
   const hasFinalizedTasks = weeklyTasks.some(t => t.finalized);
@@ -3461,6 +3500,73 @@ const App = () => {
     setNotification({ message: 'Cronograma importado limpo sem apagar o histórico semanal!', type: 'success' });
   };
 
+  const createScheduledTask = (activity, weekId: string, responsible = '') => ({
+    id: crypto.randomUUID(), weekId, floor: activity.floor,
+    sectionId: slugify(activity.macro), itemId: activity.id,
+    activityName: activity.service, responsible: responsible || activity.responsible || teams[0] || 'Equipe Geral',
+    isParent: !!activity.isParent,
+    weight: 100, executedBefore: roundDown25(activity.progress || 0), executedBeforeRaw: roundPercentValue(activity.progress || 0),
+    plannedThisWeek: 100, progressThisWeek: 0, finishDate: activity.end || '',
+    dailyWork: [1, 1, 1, 1, 1], observations: '', delayReason: '', finalized: false
+  });
+
+  const savePlanningRowAction = async (updatedPlanning, data, successMessage: string, closeAfterSave = false) => {
+    if (finalizingWeekRef.current || !isProjectHydrated) return;
+    const context = weekClosureContextRef.current;
+    const panel = closeAfterSave ? document.getElementById('planning-row-action') : null;
+    const hadPendingProjectSave = pendingSaveArgsRef.current?.targetUserId === (urlUserId || selectedProjectId);
+    finalizingWeekRef.current = true;
+    setRowActionSaving(true);
+    try {
+      await saveToDB(floors, data, history, weights, updatedPlanning, cronogramaInicial, teams, delayReasons,
+        ppcHistory, matrices, teamPhones, undefined, projectCity, weatherApiKey, weatherCache, true);
+      if (weekClosureContextRef.current !== context) return;
+      setPlanning(updatedPlanning);
+      setAllFloorsData(data);
+      if (panel?.matches(':popover-open')) panel.hidePopover();
+      setNotification({ message: successMessage, type: 'success' });
+    } catch (error) {
+      if (weekClosureContextRef.current !== context) return;
+      console.error('Erro ao salvar atividade do planejamento:', error);
+      setNotification({ message: 'Não foi possível salvar a atividade. Tente novamente.', type: 'error' });
+      if (hadPendingProjectSave && !pendingSaveArgsRef.current) void saveToDB();
+    } finally {
+      finalizingWeekRef.current = false;
+      setRowActionSaving(false);
+    }
+  };
+
+  const handleScheduleSuccessor = (taskId: string, activityId: string) => {
+    if (isNextWeekClosed || nextWeekActivityIds.has(activityId)) return;
+    const activity = releasedByTask.get(taskId)?.find(candidate => candidate.id === activityId);
+    if (!activity) return;
+    const task = createScheduledTask({ ...activity, progress: getActivityProgressFromFloors(activity, allFloorsData) }, nextPlanningWeekId);
+    const { recalculatedPlanning, updatedFloorsData } = syncPlanningAndPhysical([...planning, task], allFloorsData, cronogramaInicial);
+    void savePlanningRowAction(recalculatedPlanning, updatedFloorsData, 'Atividade incluída na próxima semana.');
+  };
+
+  const handleEditManualActivity = (event: React.FormEvent<HTMLFormElement>, taskId: string) => {
+    event.preventDefault();
+    const task = weeklyTasks.find(row => row.id === taskId && row.isManual);
+    if (!task || isTaskLocked(task)) return;
+    const fields = new FormData(event.currentTarget);
+    const activityName = String(fields.get('activityName') || '').trim();
+    const floor = String(fields.get('floor') || '');
+    if (!activityName || !floor) {
+      setNotification({ message: 'Informe o nome do serviço e o pavimento.', type: 'error' });
+      return;
+    }
+    const exists = weeklyTasks.some(row => row.id !== taskId && row.floor === floor && row.activityName.trim().toUpperCase() === activityName.toUpperCase());
+    if (exists) {
+      setNotification({ message: 'Esta atividade já está incluída para este pavimento na semana!', type: 'error' });
+      return;
+    }
+    const updatedPlanning = planning.map(row => row.id === taskId ? {
+      ...row, activityName, floor, lastUpdatedBy: plannerUsername || 'Sistema'
+    } : row);
+    void savePlanningRowAction(updatedPlanning, allFloorsData, 'Atividade extra atualizada.', true);
+  };
+
   const handleIncludeDrawerActivities = async () => {
     if (drawerSourceMode !== 'unfinished' && (!drawerMacro || drawerFloors.length === 0)) {
       setNotification({ message: 'Selecione a Macroatividade, os Pavimentos e pelo menos um Serviço!', type: 'error' });
@@ -3480,14 +3586,7 @@ const App = () => {
         if (exists) {
           duplicates.push(`${match.service} (${match.floor})`);
         } else {
-          newTasks.push({
-            id: crypto.randomUUID(), weekId: currentWeekId, floor: match.floor,
-            sectionId: slugify(match.macro), itemId: match.id,
-            activityName: match.service, responsible: drawerResponsible || match.responsible || (teams[0] || 'Equipe Geral'),
-            isParent: !!match.isParent,
-            weight: 100, executedBefore: roundDown25(match.progress || 0), executedBeforeRaw: roundPercentValue(match.progress || 0), plannedThisWeek: 100, progressThisWeek: 0,
-            finishDate: match.end, dailyWork: [1, 1, 1, 1, 1], observations: '', delayReason: '', finalized: false
-          });
+          newTasks.push(createScheduledTask(match, currentWeekId, drawerResponsible));
         }
       }
     });
@@ -5867,6 +5966,10 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                   ? getTaskAccumulatedProgress(t)
                   : progVal;
                 const showDelayAlert = currentPlan > progVal;
+                const releasedActivities = releasedByTask.get(t.id);
+                const canEditExtra = t.isManual && !isTaskLocked(t) && isProjectHydrated;
+                const rowAction = planningRowAction?.taskId === t.id && planningRowAction.anchor.isConnected ? planningRowAction : null;
+                const showRowAction = rowAction && (rowAction.kind === 'edit-extra' ? canEditExtra : !!releasedActivities);
                 return (
                   <tr key={t.id} className={`hover:bg-slate-50 transition ${isTaskLocked(t) ? 'bg-slate-100/70 opacity-75' : showDelayAlert && (progVal > 0 || currentPlan > 0) ? 'bg-red-50/40' : ''}`}>
                     <td className="p-3 border-r">
@@ -5895,7 +5998,93 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                             +
                           </button>
                         )}
+                        {canEditExtra && (
+                          <button
+                            type="button"
+                            className={planningRowActionClass}
+                            title="Editar atividade extra"
+                            aria-label="Editar atividade extra"
+                            aria-haspopup="dialog"
+                            aria-expanded={rowAction?.kind === 'edit-extra'}
+                            onClick={event => setPlanningRowAction({ kind: 'edit-extra', taskId: t.id, anchor: event.currentTarget })}
+                          >
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3">
+                              <path d="m15 5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z" />
+                            </svg>
+                          </button>
+                        )}
+                        {releasedActivities && (
+                          <button
+                            type="button"
+                            className={planningRowActionClass}
+                            title="Planejar atividades liberadas"
+                            aria-label="Planejar atividades liberadas"
+                            aria-haspopup="dialog"
+                            aria-expanded={rowAction?.kind === 'successors'}
+                            onClick={event => setPlanningRowAction({ kind: 'successors', taskId: t.id, anchor: event.currentTarget })}
+                          >
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                              <path d="M4 12h15m-6-6 6 6-6 6" />
+                            </svg>
+                          </button>
+                        )}
                       </div>
+                      {showRowAction && (
+                        <PlanningRowPopover
+                          key={rowAction.kind}
+                          id="planning-row-action"
+                          anchor={rowAction.anchor}
+                          title={rowAction.kind === 'edit-extra' ? 'Editar atividade extra' : 'Atividades liberadas'}
+                          onClose={() => setPlanningRowAction(current => current === rowAction ? null : current)}
+                        >
+                          {rowAction.kind === 'edit-extra' ? (
+                            <form className="space-y-3" onSubmit={event => handleEditManualActivity(event, t.id)}>
+                              <label className="block space-y-1 text-xs font-semibold text-slate-700">
+                                <span>Descrição do serviço</span>
+                                <input data-initial-focus name="activityName" required defaultValue={t.activityName} className="block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-normal focus-visible:outline-2 focus-visible:outline-indigo-600" />
+                              </label>
+                              <label className="block space-y-1 text-xs font-semibold text-slate-700">
+                                <span>Pavimento</span>
+                                <select name="floor" required defaultValue={t.floor} className="block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm font-normal focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                  {Array.from(new Set([t.floor, ...floors])).map(floor => <option key={floor} value={floor}>{floor}</option>)}
+                                </select>
+                              </label>
+                              <button type="submit" disabled={rowActionSaving || isFinalizingWeek} className="w-full cursor-pointer rounded-md bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:cursor-wait disabled:opacity-60">
+                                {rowActionSaving ? 'Salvando…' : 'Salvar edição'}
+                              </button>
+                            </form>
+                          ) : (
+                            <>
+                              <p className="mb-2 text-xs text-slate-600">Próxima semana · {formatDateBR(nextPlanningWeekId)}</p>
+                              {isNextWeekClosed && <p className="mb-2 text-xs font-semibold text-slate-700">A próxima semana está finalizada.</p>}
+                              <ul className="divide-y divide-slate-100">
+                                {releasedActivities.map(activity => (
+                                  <li key={activity.id} className="flex items-center justify-between gap-2 py-2">
+                                    <div className="min-w-0 break-words">
+                                      <p className="text-xs font-semibold leading-snug">{activity.service}</p>
+                                      <p className="mt-0.5 text-xs text-slate-600">{activity.floor}</p>
+                                    </div>
+                                    {nextWeekActivityIds.has(activity.id) ? (
+                                      <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800" role="status">Já na próxima semana</span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        aria-label={`Incluir ${activity.service} (${activity.floor}) na próxima semana`}
+                                        disabled={isNextWeekClosed || rowActionSaving || isFinalizingWeek}
+                                        onClick={() => handleScheduleSuccessor(t.id, activity.id)}
+                                        className="shrink-0 cursor-pointer rounded-md bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-default disabled:opacity-50"
+                                      >
+                                        Incluir
+                                      </button>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                              {rowActionSaving && <p role="status" className="mt-1 text-xs text-slate-600">Salvando…</p>}
+                            </>
+                          )}
+                        </PlanningRowPopover>
+                      )}
                       {(t.serviceComplement || editingComplementTaskId === t.id) && (
                         <div className="text-[11px] font-black text-slate-800 uppercase tracking-tight leading-tight mt-1.5 flex items-center gap-1">
                           <span className="text-indigo-550 font-black">↳</span>
