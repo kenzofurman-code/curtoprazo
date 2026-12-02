@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent } from '../src/planningPackages.ts';
+import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent, unionWorkDays } from '../src/planningPackages.ts';
 
 test('agrupa os serviços pelo pacote do cronograma e pelo pavimento', () => {
   const packageRow = (id, floor) => ({ id, floor, macro: 'Revestimento', service: 'Revestimento', isParent: true });
@@ -40,4 +40,11 @@ test('percentual da mãe reflete os custos das filhas e indica valor uniforme se
   assert.deepEqual(summarize(services), { percent: 35, uniform: null });
   assert.deepEqual(summarize(services.map(row => ({ ...row, progress: 25 }))), { percent: 25, uniform: 25 });
   assert.deepEqual(summarize(services.map(row => ({ ...row, cost: 0 }))), { percent: 25, uniform: null });
+});
+
+test('os dias da mãe são a união dos dias marcados nas filhas', () => {
+  assert.deepEqual(unionWorkDays([[1, 1, 1, 0, 0], [0, 0, 1, 1, 1]]), [1, 1, 1, 1, 1]);
+  assert.deepEqual(unionWorkDays([[0, 0, 1, 1, 1], [0, 0, 1, 1, 1]]), [0, 0, 1, 1, 1]);
+  assert.deepEqual(unionWorkDays([[1, 0, 0, 0, 0], [0, 0, 0, 0, 1]]), [1, 0, 0, 0, 1]);
+  assert.deepEqual(unionWorkDays([[0, 0, 0, 0, 0]]), [0, 0, 0, 0, 0]);
 });

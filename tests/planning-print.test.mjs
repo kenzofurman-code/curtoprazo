@@ -16,9 +16,9 @@ function visit(node) {
 visit(ast);
 
 test('impressão usa os mesmos dias exibidos no planejamento para dados antigos e novos', () => {
-  const days = [[0, 0, 0, 0, 0], undefined, [], [1, 1, 1, 1, 1], [1, 0, 1, 0, 1]];
+  const days = [[0, 0, 0, 0, 0], undefined, [], [1, 1, 1, 1, 1], [1, 0, 1, 0, 1], [0, 0, 0, 0, 0]];
   const tasks = days.map((dailyWork, index) => ({
-    activityName: `Atividade ${index}`, dailyWork, floor: '12º Pav', responsible: 'SILFOR'
+    activityName: `Atividade ${index}`, dailyWork, dailyWorkExplicit: index === 5, floor: '12º Pav', responsible: 'SILFOR'
   }));
   const original = JSON.stringify(tasks);
   let html;
@@ -36,7 +36,7 @@ test('impressão usa os mesmos dias exibidos no planejamento para dados antigos 
   const rows = JSON.parse(html.match(/var allRows=(.*);/)[1]);
   assert.deepEqual(rows.map(row => row.dailyWork), [
     [1, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1],
-    [1, 1, 1, 1, 1], [1, 0, 1, 0, 1]
+    [1, 1, 1, 1, 1], [1, 0, 1, 0, 1], [0, 0, 0, 0, 0]
   ]);
   let body;
   const document = {
@@ -49,6 +49,6 @@ test('impressão usa os mesmos dias exibidos no planejamento para dados antigos 
   vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], { document, window: {} });
   const counts = [...body.matchAll(/<div class="days-cell">([\s\S]*?)<\/td>/g)]
     .map(match => (match[1].match(/day-chip worked/g) || []).length);
-  assert.deepEqual(counts, [5, 5, 5, 5, 3]);
+  assert.deepEqual(counts, [5, 5, 5, 5, 3, 0]);
   assert.equal(JSON.stringify(tasks), original);
 });

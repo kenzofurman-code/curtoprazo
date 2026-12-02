@@ -95,6 +95,18 @@ test('remove saldo obsoleto sem apagar atividade com lançamento posterior', () 
   assert.equal(next(removedSource).length, 0);
 });
 
+test('preserva uma seleção explícita sem dias apenas na semana em que foi editada', () => {
+  const first = close([task('a', { dailyWorkExplicit: true })]);
+  const carry = next(first)[0];
+  assert.equal(carry.dailyWorkExplicit, undefined);
+
+  const scheduled = { ...carry, dailyWorkExplicit: true };
+  const finished = task('a', { progressThisWeek: 100 });
+  const result = close([finished, scheduled]);
+  assert.equal(next(result)[0].id, scheduled.id);
+  assert.equal(next(result)[0].dailyWorkExplicit, true);
+});
+
 test('reaproveita atividade já adicionada manualmente na próxima semana', () => {
   const scheduled = task('next-a', { itemId: 'item-a', weekId: nextWeekId, responsible: 'Equipe B', plannedThisWeek: 50, observations: 'Programada pela equipe' });
   const result = close([task(), scheduled]);

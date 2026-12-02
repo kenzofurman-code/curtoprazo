@@ -18,9 +18,11 @@ import type { ImportSnapshot } from './importComparison';
 import { finalizePlanningWeek, reopenPlanningWeek, ClosedNextWeekError } from './weekClosure';
 import { indexPlanningDependencies } from './planningSuccessors';
 import PlanningRowPopover from './PlanningRowPopover';
-import { DrawerPackage, PackageChevron } from './PlanningPackageControls';
-import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent } from './planningPackages';
+import { DrawerPackage, PackageChevron, PackageTextField } from './PlanningPackageControls';
+import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent, unionWorkDays } from './planningPackages';
 import type { PlanningPackage } from './planningPackages';
+import { usePlanningPackageDetails } from './usePlanningPackageDetails';
+import type { PackageDetails } from './usePlanningPackageDetails';
 
 declare global {
   interface Window {
@@ -366,6 +368,9 @@ const planningCells = {
 };
 const planningActivityNameClass = 'font-black text-slate-800 uppercase tracking-tight text-[11px] leading-tight line-clamp-2 break-words whitespace-normal flex-1';
 const planningActivityFloorClass = 'text-[9px] font-bold text-indigo-600 uppercase mt-0.5';
+const planningComplementInputClass = 'p-1 bg-slate-50 border border-slate-200 rounded text-[11px] font-black text-slate-800 uppercase tracking-tight leading-tight w-32 focus:bg-white focus:border-indigo-500';
+const planningNotesInputClass = 'flex-1 bg-slate-50 border border-slate-200 py-1 px-1.5 rounded-lg text-[10px] font-medium disabled:opacity-80 focus:bg-white focus:border-indigo-500 resize-y min-h-[32px] h-[32px] leading-tight overflow-y-auto';
+const planningPendingReasonClass = 'min-h-[32px] bg-red-100/80 border border-red-200 rounded-lg py-1 px-1.5 hover:bg-red-200/80 text-[9px] font-black uppercase text-red-800 leading-tight';
 const planningRowStyle = (locked: boolean, pending: boolean) => `hover:bg-slate-50 transition ${locked ? 'bg-slate-100/70 opacity-75' : pending ? 'bg-red-50/40' : ''}`;
 const planningPercentButtonClass = 'w-7 h-7 rounded-full text-[9px] font-black flex items-center justify-center transition-all disabled:opacity-50 disabled:cursor-default';
 
@@ -563,34 +568,40 @@ const getWeatherEmoji = (icon) => {
 
 
 // --- Componente Inteligente: Selecionador de Dias Arrastável ---
-const normalizeDailyWork = (dw) => {
-  if (!Array.isArray(dw) || dw.length < 5 || !dw.some(Boolean)) {
-    return [1, 1, 1, 1, 1];
-  }
-  return dw;
+const normalizeDailyWork = (dw, explicit = false) => {
+  if (!Array.isArray(dw) || dw.length < 5) return [1, 1, 1, 1, 1];
+  const days = dw.slice(0, 5).map(day => Number(Number(day) === 1));
+  return explicit || days.some(Boolean) ? days : [1, 1, 1, 1, 1];
 };
 
-const DaysSelector = ({ dailyWork, disabled, onChange = undefined }) => {
-  const [localDW, setLocalDW] = useState(() => normalizeDailyWork(dailyWork));
-  const localDWRef = useRef(normalizeDailyWork(dailyWork));
+const DaysSelector = ({ dailyWork, explicit = false, disabled, onChange = undefined }) => {
+  const dayKey = normalizeDailyWork(dailyWork, explicit).join('');
+  const [localDW, setLocalDW] = useState(() => Array.from(dayKey, Number));
+  const localDWRef = useRef(localDW);
   const isDragging = useRef(false);
   const dragValue = useRef(1);
 
   useEffect(() => {
-    const resolved = normalizeDailyWork(dailyWork);
+    if (isDragging.current) return;
+    const resolved = Array.from(dayKey, Number);
     localDWRef.current = resolved;
     setLocalDW(resolved);
-  }, [dailyWork]);
+  }, [dayKey]);
+
+  const setDay = (day, value) => {
+    const updated = [...localDWRef.current];
+    updated[day] = value;
+    localDWRef.current = updated;
+    setLocalDW(updated);
+    return updated;
+  };
 
   const startDrag = (i) => {
     if (disabled) return;
     isDragging.current = true;
     const newVal = localDWRef.current[i] === 1 ? 0 : 1;
     dragValue.current = newVal;
-    const newDW = [...localDWRef.current];
-    newDW[i] = newVal;
-    localDWRef.current = newDW;
-    setLocalDW(newDW);
+    setDay(i, newVal);
 
     const stopDrag = () => {
       if (isDragging.current) {
@@ -598,20 +609,19 @@ const DaysSelector = ({ dailyWork, disabled, onChange = undefined }) => {
         onChange?.(localDWRef.current);
       }
       window.removeEventListener('pointerup', stopDrag);
+      window.removeEventListener('pointercancel', stopDrag);
       window.removeEventListener('touchend', stopDrag);
     };
     
     window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
     window.addEventListener('touchend', stopDrag);
   };
 
   const enterDrag = (i) => {
     if (!isDragging.current || disabled) return;
     if (localDWRef.current[i] === dragValue.current) return;
-    const newDW = [...localDWRef.current];
-    newDW[i] = dragValue.current;
-    localDWRef.current = newDW;
-    setLocalDW(newDW);
+    setDay(i, dragValue.current);
   };
 
   const handleTouchMove = (e) => {
@@ -630,17 +640,22 @@ const DaysSelector = ({ dailyWork, disabled, onChange = undefined }) => {
   return (
     <div className="flex gap-1 justify-center touch-none select-none" onTouchMove={handleTouchMove}>
       {localDW.map((dw, i) => (
-        <div
+        <button
           key={i}
+          type="button"
+          disabled={disabled}
+          aria-label={['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira'][i]}
+          aria-pressed={dw === 1}
           data-day-index={i}
-          onPointerDown={(e) => { e.preventDefault(); startDrag(i); }}
+          onPointerDown={e => { if (e.button === 0) { e.preventDefault(); startDrag(i); } }}
           onPointerEnter={() => enterDrag(i)}
-          className={`w-6 h-6 rounded-full text-[8px] font-black flex items-center justify-center transition-all cursor-pointer ${
+          onClick={event => { if (event.detail === 0 && !disabled) onChange?.(setDay(i, localDWRef.current[i] === 1 ? 0 : 1)); }}
+          className={`w-6 h-6 rounded-full text-[8px] font-black flex items-center justify-center transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-600 ${
             dw === 1 ? 'bg-slate-300 text-slate-800 scale-110 shadow-inner' : 'bg-slate-100 text-slate-400 hover:bg-slate-200'
           } ${disabled ? 'opacity-60 cursor-not-allowed pointer-events-none' : ''}`}
         >
           {['S','T','Q','Q','S'][i]}
-        </div>
+        </button>
       ))}
     </div>
   );
@@ -1269,6 +1284,7 @@ const App = () => {
   const [planningSortKey, setPlanningSortKey] = useState<string>('');
   const [planningSortDir, setPlanningSortDir] = useState<'asc'|'desc'>('asc');
   const [expandedPlanningPackages, setExpandedPlanningPackages] = useState<Map<string, boolean>>(new Map());
+  const [editingPackageComplementId, setEditingPackageComplementId] = useState<string | null>(null);
 
   // Estados para Atividades Extras (Manuais)
   const [isAddingManual, setIsAddingManual] = useState<boolean>(false);
@@ -2805,7 +2821,10 @@ const App = () => {
     return released;
   }, [planningDependencies, weeklyTasks, allFloorsData, nextWeekActivityIds]);
 
-  useEffect(() => { setPlanningRowAction(null); }, [activeTab, selectedProjectId, currentWeekId]);
+  useEffect(() => {
+    setPlanningRowAction(null);
+    setEditingPackageComplementId(null);
+  }, [activeTab, selectedProjectId, currentWeekId]);
   useEffect(() => { setExpandedPlanningPackages(new Map()); }, [activeTab, selectedProjectId, currentWeekId, planningSearch, planningTeamFilter, planningStatusFilter]);
 
   const isCorrectionWeek = (weekId) => editingFinalizedWeekId === weekId || ppcHistory.some(record => record.weekId === weekId && record.isReopened);
@@ -3408,6 +3427,11 @@ const App = () => {
     }
     return groups;
   }, [weeklyTasks, packageByService]);
+  const packageDetails = usePlanningPackageDetails(db, `artifacts/${appId}/public/data/project_measurements`,
+    weeklyTasksByPackage.size && !isTeamMode ? urlUserId || selectedProjectId : '', currentWeekId);
+  useEffect(() => {
+    if (packageDetails.error) setNotification({ message: 'Não foi possível carregar os detalhes das tarefas-mãe.', type: 'error' });
+  }, [packageDetails.error]);
   const selectableFilteredWeeklyTasks = filteredWeeklyTasks.filter(task => !isTaskLocked(task));
 
   // --- Handlers de Ações ---
@@ -3730,12 +3754,32 @@ const App = () => {
     setNotification({ message: 'Atividade extra adicionada com sucesso!', type: 'success' });
   };
 
-  const handleDailyWorkChange = (taskId, newDW) => {
-    const currentTask = planning.find(t => t.id === taskId);
-    if (!currentTask || isTaskLocked(currentTask)) return;
-    const updatedPlanning = planning.map(p => p.id === taskId ? { ...p, dailyWork: newDW } : p);
+  const handleDailyWorkChange = (taskIds: readonly string[], newDW: number[]) => {
+    if (finalizingWeekRef.current) return;
+    const ids = new Set(taskIds);
+    let changed = false;
+    const updatedPlanning = planning.map(task => {
+      if (task.weekId !== currentWeekId || !ids.has(task.id) || isTaskLocked(task)) return task;
+      const currentDays = normalizeDailyWork(task.dailyWork, task.dailyWorkExplicit);
+      if (currentDays.every((day, index) => day === newDW[index])) return task;
+      changed = true;
+      return { ...task, dailyWork: newDW, dailyWorkExplicit: true };
+    });
+    if (!changed) return;
     setPlanning(updatedPlanning);
     saveToDB(floors, allFloorsData, history, weights, updatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory, matrices);
+  };
+
+  const updatePackageDetail = async (packageId: string, field: keyof PackageDetails, value: string) => {
+    if (finalizingWeekRef.current || !weeklyTasksByPackage.get(packageId)?.every(task => !isTaskLocked(task))) return false;
+    if ((packageDetails.details?.[packageId]?.[field] || '') === value) return true;
+    try {
+      return await packageDetails.save(packageId, field, value);
+    } catch (error) {
+      console.error('Erro ao salvar detalhes da tarefa-mãe:', error);
+      setNotification({ message: 'Não foi possível salvar os detalhes da tarefa-mãe. Tente novamente.', type: 'error' });
+      return false;
+    }
   };
 
   const recordWeeklyTargets = (targetsByTaskId: ReadonlyMap<string, number>) => {
@@ -4626,7 +4670,7 @@ const App = () => {
       executedBefore: t.executedBefore ?? 0,
       plannedThisWeek: t.plannedThisWeek ?? 100,
       progressThisWeek: t.progressThisWeek ?? 0,
-      dailyWork: normalizeDailyWork(t.dailyWork),
+      dailyWork: normalizeDailyWork(t.dailyWork, t.dailyWorkExplicit),
       delayReason: t.delayReason || '',
       observations: t.observations || '',
       finalized: !!t.finalized,
@@ -5946,17 +5990,25 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
     const actual = summarizeServicePercent(packageTasks, task => task.progressThisWeek ?? 0, getCost);
     const previous = summarizeServicePercent(packageTasks, task => task.executedBeforeRaw ?? task.executedBefore ?? 0, getCost);
     const fullPackageVisible = tasks.length === packageTasks.length;
-    const packageIsEditable = fullPackageVisible && packageTasks.every(task => !isTaskLocked(task)) && !isFinalizingWeek && !rowActionSaving;
+    const childrenAreEditable = packageTasks.every(task => !isTaskLocked(task)) && !isFinalizingWeek && !rowActionSaving;
+    const packageIsEditable = fullPackageVisible && childrenAreEditable;
+    const canEditDetails = packageDetails.ready && childrenAreEditable;
+    const details = packageDetails.details?.[parent.id];
+    const editingComplement = editingPackageComplementId === parent.id;
+    const saveComplement = async (value: string) => {
+      const saved = await updatePackageDetail(parent.id, 'serviceComplement', value.trim());
+      if (saved && !value.trim()) setEditingPackageComplementId(current => current === parent.id ? null : current);
+      return saved;
+    };
     const uniformValues = (percent: number) => new Map<string, number>(packageTasks.map(task => [task.id, percent]));
     const showAddServices = expanded && (!hasFinalizedTasks || isWeekBeingEdited) && packagesWithAvailableServices.has(parent.id);
     const teamsInPackage = new Set(packageTasks.map(task => task.responsible).filter(Boolean));
     const teamSummary = teamsInPackage.size > 1 ? `${teamsInPackage.size} equipes` : [...teamsInPackage][0] || '-- ESCOLHA --';
-    const schedules = packageTasks.map(task => normalizeDailyWork(task.dailyWork));
-    const workDays = [0, 1, 2, 3, 4].map(day => Number(schedules.some(schedule => schedule[day] === 1)));
+    const workDays = unionWorkDays(packageTasks.map(task => normalizeDailyWork(task.dailyWork, task.dailyWorkExplicit)));
     const pending = completed < planned;
     const filterHint = fullPackageVisible ? undefined : 'Limpe os filtros para editar o pacote inteiro';
     return (
-      <tr key={`package:${parent.id}`} className={planningRowStyle(packageTasks.every(isTaskLocked), pending)}>
+      <tr key={`package:${urlUserId || selectedProjectId}:${currentWeekId}:${parent.id}`} className={planningRowStyle(packageTasks.every(isTaskLocked), pending)}>
         <td className={planningCells.activity}>
           <div className="flex items-start space-x-1.5">
             <button type="button" aria-expanded={expanded} aria-label={`Serviços de ${parent.name}, ${parent.floor}`} title={expanded ? 'Recolher serviços' : 'Abrir serviços'}
@@ -5965,12 +6017,32 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
               <PackageChevron expanded={expanded} />
             </button>
             <div className={planningActivityNameClass} title={parent.name}>{parent.name}</div>
+            {canEditDetails && !details?.serviceComplement && !editingComplement && (
+              <button type="button" className={`${planningRowActionClass} font-bold`} onClick={() => setEditingPackageComplementId(parent.id)}
+                title="Adicionar complemento" aria-label="Adicionar complemento da tarefa-mãe">+</button>
+            )}
             {showAddServices && (
-              <button type="button" onClick={() => openPlanningDrawer(parent)} className={`${planningRowActionClass} font-bold`}
-                title="Adicionar serviços" aria-label="Adicionar serviços">+</button>
+              <button type="button" onClick={() => openPlanningDrawer(parent)} className={planningRowActionClass}
+                title="Adicionar serviços" aria-label="Adicionar serviços">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="size-3.5">
+                  <path d="M4 6h16M4 12h9M4 18h6m7-5v8m-4-4h8" />
+                </svg>
+              </button>
             )}
             {renderPlanningSuccessorAction(`package:${parent.id}`, tasks.map(task => task.id))}
           </div>
+          {(details?.serviceComplement || (editingComplement && canEditDetails)) && (
+            <div className="text-[11px] font-black text-slate-800 uppercase tracking-tight leading-tight mt-1.5 flex items-center gap-1">
+              <span aria-hidden="true" className="text-indigo-550 font-black">↳</span>
+              <PackageTextField label="Complemento da tarefa-mãe" placeholder="Complemento..." className={planningComplementInputClass}
+                value={details?.serviceComplement || ''} disabled={!canEditDetails} autoFocus={editingComplement} onCommit={saveComplement} />
+              {canEditDetails && details?.serviceComplement && (
+                <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => void saveComplement('')}
+                  title="Limpar complemento" aria-label="Limpar complemento da tarefa-mãe"
+                  className="text-slate-400 hover:text-red-500 font-bold text-xs cursor-pointer ml-0.5">&times;</button>
+              )}
+            </div>
+          )}
           <div className={planningActivityFloorClass}>{parent.floor}</div>
         </td>
         <td className={planningCells.team}>{renderPlanningTeam(teamSummary)}</td>
@@ -5981,7 +6053,10 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
             {renderWeightedPercent('Meta', target)}
           </div>
         </td>
-        <td className={planningCells.days} title="Dias previstos nos serviços do pacote"><DaysSelector dailyWork={workDays} disabled /></td>
+        <td className={planningCells.days} title={filterHint || 'Dias previstos nos serviços do pacote'}>
+          <DaysSelector dailyWork={workDays} explicit disabled={!packageIsEditable}
+            onChange={days => handleDailyWorkChange(packageTasks.map(task => task.id), days)} />
+        </td>
         <td className={planningCells.progress} title={filterHint}>
           <div className="flex flex-col items-center gap-1" role="group" aria-label="Realizado do pacote">
             {renderProgressButtons(actual.uniform, actual.percent, target.percent, 0, !packageIsEditable, percent => recordWeeklyProgress(uniformValues(percent)), true)}
@@ -5989,11 +6064,21 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
           </div>
         </td>
         <td className={planningCells.delay}>
-          <span className={`text-[10px] font-bold ${pending ? 'text-red-800' : planned ? 'text-emerald-600' : 'text-slate-600'}`}>
-            {planned > 0 ? `${completed} de ${planned} com meta atingida` : 'Sem meta na semana'}
-          </span>
+          <div className="space-y-1">
+            <DelayReasonSelect options={delayReasons} label="Motivo de atraso da tarefa-mãe" value={details?.delayReason || ''} disabled={!canEditDetails}
+              onChange={value => void updatePackageDetail(parent.id, 'delayReason', value)}
+              className={pending || details?.delayReason ? planningPendingReasonClass : 'min-h-[32px] bg-slate-50 border border-slate-200 rounded-lg py-1 px-1.5 hover:bg-slate-100 text-[9px] font-black uppercase text-slate-700 leading-tight'} />
+            <span className={`text-[10px] font-bold ${pending ? 'text-red-800' : planned ? 'text-emerald-600' : 'text-slate-600'}`}>
+              {planned > 0 ? `${completed} de ${planned} com meta atingida` : 'Sem meta na semana'}
+            </span>
+          </div>
         </td>
-        <td className={planningCells.notes} />
+        <td className={planningCells.notes}>
+          <div className="flex items-start gap-1.5">
+            <PackageTextField textarea label="Observações da tarefa-mãe" placeholder="Notas..." className={planningNotesInputClass}
+              value={details?.observations || ''} disabled={!canEditDetails} onCommit={value => updatePackageDetail(parent.id, 'observations', value)} />
+          </div>
+        </td>
         <td className={planningCells.actions}>
           {fullPackageVisible && progressToRecord.size > 0 && (
             <button type="button" disabled={isFinalizingWeek || rowActionSaving} onClick={() => recordWeeklyProgress(progressToRecord)}
@@ -6324,7 +6409,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                             type="text"
                             disabled={isTaskLocked(t)}
                             placeholder="Complemento..."
-                            className="p-1 bg-slate-50 border border-slate-200 rounded text-[11px] font-black text-slate-800 uppercase tracking-tight leading-tight w-32 focus:bg-white focus:border-indigo-500"
+                            className={planningComplementInputClass}
                             value={t.serviceComplement || ''}
                             onChange={(e) => {
                               const val = e.target.value;
@@ -6409,7 +6494,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                       {renderTargetButtons(currentPlan, t.executedBeforeRaw ?? t.executedBefore ?? 0, isTaskLocked(t), value => handlePlannedChange(t.id, value))}
                     </td>
                     <td className={planningCells.days}>
-                      <DaysSelector dailyWork={t.dailyWork} disabled={isTaskLocked(t)} onChange={(newDW) => handleDailyWorkChange(t.id, newDW)} />
+                      <DaysSelector dailyWork={t.dailyWork} explicit={t.dailyWorkExplicit} disabled={isTaskLocked(t)} onChange={newDW => handleDailyWorkChange([t.id], newDW)} />
                     </td>
                     <td className={planningCells.progress}>
                       <div className="flex flex-col items-center gap-1">
@@ -6427,7 +6512,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                           <DelayReasonSelect
                             disabled={isTaskLocked(t)} options={delayReasons} value={t.delayReason || ''}
                             onChange={value => handleUpdateTaskField(t.id, 'delayReason', value)}
-                            className="min-h-[32px] bg-red-100/80 border border-red-200 rounded-lg py-1 px-1.5 hover:bg-red-200/80 text-[9px] font-black uppercase text-red-800 leading-tight" />
+                            className={planningPendingReasonClass} />
                           {t.preFilledDelayReason && (
                             <div className="text-[8px] text-purple-600 font-bold italic leading-tight text-left pl-1">
                               📲 Sugerido: "{t.preFilledDelayReason}"
@@ -6443,7 +6528,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                         <div className="flex items-start space-x-1.5">
                           <textarea
                             disabled={isTaskLocked(t)}
-                            className="flex-1 bg-slate-50 border border-slate-200 py-1 px-1.5 rounded-lg text-[10px] font-medium disabled:opacity-80 focus:bg-white focus:border-indigo-500 resize-y min-h-[32px] h-[32px] leading-tight overflow-y-auto"
+                            className={planningNotesInputClass}
                             placeholder="Notas..."
                             value={t.observations || ''}
                             onChange={e => {

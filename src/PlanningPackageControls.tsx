@@ -1,6 +1,25 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+export function PackageTextField({ label, value, placeholder, className, disabled, textarea = false, autoFocus = false, onCommit }: {
+  label: string; value: string; placeholder: string; className: string; disabled: boolean;
+  textarea?: boolean; autoFocus?: boolean; onCommit: (value: string) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const inputProps = {
+    'aria-label': label, value: draft ?? value, placeholder, className, disabled, autoFocus,
+    onBlur: async (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const edited = event.currentTarget.value;
+      if (await onCommit(edited)) setDraft(current => current === edited ? null : current);
+    },
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value)
+  };
+
+  return textarea ? <textarea {...inputProps} /> : (
+    <input type="text" {...inputProps} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+  );
+}
+
 export function PackageChevron({ expanded }: { expanded: boolean }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"

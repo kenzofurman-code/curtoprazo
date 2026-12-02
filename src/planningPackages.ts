@@ -50,6 +50,10 @@ type WeeklyService = {
   carryOverPlannedTarget?: number;
 };
 
+export function unionWorkDays(schedules: readonly number[][]) {
+  return [0, 1, 2, 3, 4].map(day => Number(schedules.some(schedule => schedule[day] === 1)));
+}
+
 export function summarizeServicePercent<T>(services: readonly T[], valueFor: (service: T) => number, costFor: (service: T) => number) {
   let total = 0;
   let costTotal = 0;

@@ -62,7 +62,7 @@ export function finalizePlanningWeek({
     Number(task.progressThisWeek || 0) > 0 || Number(task.efetivo || 0) > 0 ||
     !!String(task.observations || '').replace(/^Saldo de avanço físico reprogramado$/, '').trim() ||
     !!task.delayReason || task.preFilledProgress !== undefined ||
-    (task.dailyWork || []).some(Boolean) ||
+    task.dailyWorkExplicit || (task.dailyWork || []).some(Boolean) ||
     Number(task.plannedThisWeek ?? 100) !== Number(task.carryOverPlannedTarget ?? remaining(previousProgress(task))) ||
     (!!source && task.responsible !== source.responsible)
   );
@@ -108,7 +108,7 @@ export function finalizePlanningWeek({
       assertEditable();
       const {
         preFilledProgress, preFilledDelayReason, preFilledObservations, preFilledAt,
-        finalizedAt, finalizedBy, ...base
+        finalizedAt, finalizedBy, dailyWorkExplicit, ...base
       } = source;
       result.push({
         ...base, id: makeId(), weekId: nextWeekId, finalized: false,
