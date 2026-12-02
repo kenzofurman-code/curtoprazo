@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupPlanningItems, indexPlanningPackages, summarizePackage } from '../src/planningPackages.ts';
+import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent } from '../src/planningPackages.ts';
 
 test('agrupa os serviços pelo pacote do cronograma e pelo pavimento', () => {
   const packageRow = (id, floor) => ({ id, floor, macro: 'Revestimento', service: 'Revestimento', isParent: true });
@@ -31,4 +31,13 @@ test('o atalho registra só os serviços planejados, pendentes e editáveis', ()
   assert.equal(summary.planned, 6);
   assert.equal(summary.completed, 1);
   assert.deepEqual([...summary.progressToRecord], [['parcial', 75], ['saldo', 100], ['saldo-ajustado', 75], ['legado', 100]]);
+});
+
+test('percentual da mãe reflete os custos das filhas e indica valor uniforme separadamente', () => {
+  const services = [{ progress: 50, cost: 70 }, { progress: 0, cost: 30 }];
+  const summarize = rows => summarizeServicePercent(rows, row => row.progress, row => row.cost);
+
+  assert.deepEqual(summarize(services), { percent: 35, uniform: null });
+  assert.deepEqual(summarize(services.map(row => ({ ...row, progress: 25 }))), { percent: 25, uniform: 25 });
+  assert.deepEqual(summarize(services.map(row => ({ ...row, cost: 0 }))), { percent: 25, uniform: null });
 });

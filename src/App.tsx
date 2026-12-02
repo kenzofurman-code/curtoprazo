@@ -18,8 +18,8 @@ import type { ImportSnapshot } from './importComparison';
 import { finalizePlanningWeek, reopenPlanningWeek, ClosedNextWeekError } from './weekClosure';
 import { indexPlanningDependencies } from './planningSuccessors';
 import PlanningRowPopover from './PlanningRowPopover';
-import { DrawerPackage, PackageChevron } from './PlanningPackageControls';
-import { groupPlanningItems, indexPlanningPackages, summarizePackage } from './planningPackages';
+import { DrawerPackage, PackageChevron, PackagePercentControls } from './PlanningPackageControls';
+import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent } from './planningPackages';
 import type { PlanningPackage } from './planningPackages';
 
 declare global {
@@ -3382,13 +3382,16 @@ const App = () => {
   const weeklyPlanningGroups = useMemo(() => groupPlanningItems(filteredWeeklyTasks, task => (
     task.isManual ? undefined : packageByService.get(task.itemId)
   )), [filteredWeeklyTasks, packageByService]);
-  const packageWeeklyTaskCounts = useMemo(() => {
-    const counts = new Map<string, number>();
+  const weeklyTasksByPackage = useMemo(() => {
+    const groups = new Map<string, typeof weeklyTasks>();
     for (const task of weeklyTasks) {
       const parent = !task.isManual && packageByService.get(task.itemId);
-      if (parent) counts.set(parent.id, (counts.get(parent.id) || 0) + 1);
+      if (!parent) continue;
+      const group = groups.get(parent.id);
+      if (group) group.push(task);
+      else groups.set(parent.id, [task]);
     }
-    return counts;
+    return groups;
   }, [weeklyTasks, packageByService]);
   const selectableFilteredWeeklyTasks = filteredWeeklyTasks.filter(task => !isTaskLocked(task));
 
@@ -3720,25 +3723,30 @@ const App = () => {
     saveToDB(floors, allFloorsData, history, weights, updatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory, matrices);
   };
 
+  const recordWeeklyTargets = (targetsByTaskId: ReadonlyMap<string, number>) => {
+    if (finalizingWeekRef.current || !targetsByTaskId.size) return;
+    let changed = false;
+    let scheduledTaskChanged = false;
+    const updatedPlanning = planning.map(task => {
+      const target = targetsByTaskId.get(task.id);
+      if (task.weekId !== currentWeekId || target === undefined || isTaskLocked(task) || target === (task.plannedThisWeek ?? 100)) return task;
+      changed = true;
+      scheduledTaskChanged ||= !task.isManual;
+      return { ...task, plannedThisWeek: target };
+    });
+    if (!changed) return;
+    const { recalculatedPlanning, updatedFloorsData } = scheduledTaskChanged
+      ? syncPlanningAndPhysical(updatedPlanning, allFloorsData, cronogramaInicial)
+      : { recalculatedPlanning: updatedPlanning, updatedFloorsData: allFloorsData };
+    setPlanning(recalculatedPlanning);
+    if (scheduledTaskChanged) setAllFloorsData(updatedFloorsData);
+    saveToDB(floors, updatedFloorsData, history, weights, recalculatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory, matrices);
+  };
+
   const handlePlannedChange = (taskId, value) => {
-    const currentTask = planning.find(t => t.id === taskId);
-    if (!currentTask || isTaskLocked(currentTask)) return;
-    const isCurrentActive = (currentTask.plannedThisWeek ?? 100) === value;
-    const numericVal = isCurrentActive ? 0 : value;
-    const updatedPlanning = planning.map(t => t.id === taskId ? { ...t, plannedThisWeek: numericVal } : t);
-    // Optimistic: update UI immediately
-    setPlanning(updatedPlanning);
-    // Defer expensive sync to after React paints
-    setTimeout(() => {
-      if (currentTask.isManual) {
-        saveToDB(floors, allFloorsData, history, weights, updatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory, matrices);
-        return;
-      }
-      const { recalculatedPlanning, updatedFloorsData } = syncPlanningAndPhysical(updatedPlanning, allFloorsData, cronogramaInicial);
-      setPlanning(recalculatedPlanning);
-      setAllFloorsData(updatedFloorsData);
-      saveToDB(floors, updatedFloorsData, history, weights, recalculatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory, matrices);
-    }, 0);
+    const task = weeklyTasks.find(t => t.id === taskId);
+    if (!task || isTaskLocked(task)) return;
+    recordWeeklyTargets(new Map([[taskId, (task.plannedThisWeek ?? 100) === value ? 0 : value]]));
   };
 
   const recordWeeklyProgress = (progressByTaskId: ReadonlyMap<string, number>) => {
@@ -5853,8 +5861,14 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
   };
 
   const renderPlanningPackage = (parent: PlanningPackage, tasks: typeof weeklyTasks, expanded: boolean) => {
-    const { planned, completed, progressToRecord } = summarizePackage(tasks, isTaskLocked);
-    const fullPackageVisible = tasks.length === packageWeeklyTaskCounts.get(parent.id);
+    const packageTasks = weeklyTasksByPackage.get(parent.id) || tasks;
+    const { planned, completed, progressToRecord } = summarizePackage(packageTasks, isTaskLocked);
+    const getCost = task => getItemCost(task.itemId);
+    const target = summarizeServicePercent(packageTasks, task => task.plannedThisWeek ?? 100, getCost);
+    const actual = summarizeServicePercent(packageTasks, task => task.progressThisWeek ?? 0, getCost);
+    const fullPackageVisible = tasks.length === packageTasks.length;
+    const packageIsEditable = fullPackageVisible && packageTasks.every(task => !isTaskLocked(task)) && !isFinalizingWeek && !rowActionSaving;
+    const uniformValues = (percent: number) => new Map<string, number>(packageTasks.map(task => [task.id, percent]));
     const showAddServices = expanded && (!hasFinalizedTasks || isWeekBeingEdited) && packagesWithAvailableServices.has(parent.id);
     const teamsInPackage = new Set(tasks.map(task => task.responsible).filter(Boolean));
     const teamSummary = teamsInPackage.size > 1 ? `${teamsInPackage.size} equipes` : [...teamsInPackage][0];
@@ -5872,6 +5886,12 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
               </span>
             </button>
             {renderPlanningSuccessorAction(`package:${parent.id}`, tasks.map(task => task.id))}
+            <div className="flex max-w-full flex-wrap gap-x-3 gap-y-2 py-1" title={fullPackageVisible ? undefined : 'Limpe os filtros para editar o pacote inteiro'}>
+              <PackagePercentControls label="Meta" percentage={formatPercentBR(target.percent)} uniform={target.uniform}
+                disabled={!packageIsEditable} onChange={percent => recordWeeklyTargets(uniformValues(percent))} />
+              <PackagePercentControls label="Realizado" percentage={formatPercentBR(actual.percent)} uniform={actual.uniform}
+                disabled={!packageIsEditable} onChange={percent => recordWeeklyProgress(uniformValues(percent))} />
+            </div>
             <span className={`ml-1 text-[11px] font-medium ${planned > 0 && completed === planned ? 'text-emerald-700' : 'text-slate-600'}`}>
               {planned > 0 ? `${completed} de ${planned} com meta atingida` : 'Sem meta na semana'}
             </span>

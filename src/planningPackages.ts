@@ -50,6 +50,29 @@ type WeeklyService = {
   carryOverPlannedTarget?: number;
 };
 
+export function summarizeServicePercent<T>(services: readonly T[], valueFor: (service: T) => number, costFor: (service: T) => number) {
+  let total = 0;
+  let costTotal = 0;
+  let weightedTotal = 0;
+  let uniform: number | null = null;
+  services.forEach((service, index) => {
+    const rawValue = Number(valueFor(service));
+    const value = Number.isFinite(rawValue) ? Math.max(0, Math.min(100, rawValue)) : 0;
+    const cost = Number(costFor(service));
+    total += value;
+    if (Number.isFinite(cost) && cost > 0) {
+      weightedTotal += value * cost;
+      costTotal += cost;
+    }
+    if (index === 0) uniform = value;
+    else if (value !== uniform) uniform = null;
+  });
+  return {
+    percent: costTotal > 0 ? weightedTotal / costTotal : services.length ? total / services.length : 0,
+    uniform
+  };
+}
+
 export function summarizePackage<T extends WeeklyService>(services: readonly T[], isLocked: (service: T) => boolean) {
   let planned = 0;
   let completed = 0;
