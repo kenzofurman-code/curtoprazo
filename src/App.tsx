@@ -18,7 +18,7 @@ import type { ImportSnapshot } from './importComparison';
 import { finalizePlanningWeek, reopenPlanningWeek, ClosedNextWeekError } from './weekClosure';
 import { indexPlanningDependencies } from './planningSuccessors';
 import PlanningRowPopover from './PlanningRowPopover';
-import { DrawerPackage, PackageChevron, PackagePercentControls } from './PlanningPackageControls';
+import { DrawerPackage, PackageChevron } from './PlanningPackageControls';
 import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent } from './planningPackages';
 import type { PlanningPackage } from './planningPackages';
 
@@ -353,6 +353,21 @@ type PlanningRowAction = {
 };
 
 const planningRowActionClass = 'grid size-5 shrink-0 cursor-pointer place-items-center rounded-full border border-slate-300 text-slate-600 hover:border-indigo-500 hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600';
+const planningCells = {
+  activity: 'p-3 border-r',
+  team: 'p-3 border-r text-center align-middle',
+  staffing: 'p-3 border-r text-center',
+  target: 'p-3 border-r bg-emerald-50/30',
+  days: 'p-3 border-r align-middle bg-slate-50/50',
+  progress: 'p-3 border-r',
+  delay: 'p-3 border-r text-center align-middle',
+  notes: 'p-3 border-r',
+  actions: 'p-3 text-center'
+};
+const planningActivityNameClass = 'font-black text-slate-800 uppercase tracking-tight text-[11px] leading-tight line-clamp-2 break-words whitespace-normal flex-1';
+const planningActivityFloorClass = 'text-[9px] font-bold text-indigo-600 uppercase mt-0.5';
+const planningRowStyle = (locked: boolean, pending: boolean) => `hover:bg-slate-50 transition ${locked ? 'bg-slate-100/70 opacity-75' : pending ? 'bg-red-50/40' : ''}`;
+const planningPercentButtonClass = 'w-7 h-7 rounded-full text-[9px] font-black flex items-center justify-center transition-all disabled:opacity-50 disabled:cursor-default';
 
 const getFamiliesWithBudgetChildren = (items) => new Set(
   (Array.isArray(items) ? items : [])
@@ -555,7 +570,7 @@ const normalizeDailyWork = (dw) => {
   return dw;
 };
 
-const DaysSelector = ({ dailyWork, disabled, onChange }) => {
+const DaysSelector = ({ dailyWork, disabled, onChange = undefined }) => {
   const [localDW, setLocalDW] = useState(() => normalizeDailyWork(dailyWork));
   const localDWRef = useRef(normalizeDailyWork(dailyWork));
   const isDragging = useRef(false);
@@ -580,7 +595,7 @@ const DaysSelector = ({ dailyWork, disabled, onChange }) => {
     const stopDrag = () => {
       if (isDragging.current) {
         isDragging.current = false;
-        onChange(localDWRef.current);
+        onChange?.(localDWRef.current);
       }
       window.removeEventListener('pointerup', stopDrag);
       window.removeEventListener('touchend', stopDrag);
@@ -5860,55 +5875,136 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
     );
   };
 
+  const renderPlanningTeam = (team: string, selector?: React.ReactNode) => (
+    <div className="relative w-full min-h-[32px] flex items-center justify-center bg-slate-100 border border-slate-200 rounded-lg py-1 px-1.5 hover:bg-slate-200 transition-colors">
+      <div className="text-[10px] font-black uppercase text-slate-800 leading-tight whitespace-normal break-words text-center pr-3">{team}</div>
+      {selector && (
+        <>
+          <div className="absolute right-1 text-[8px] text-slate-500 pointer-events-none">▼</div>
+          {selector}
+        </>
+      )}
+    </div>
+  );
+
+  const renderTargetButtons = (target: number | null, execBeforeReal: number, disabled: boolean, onChange: (value: number) => void, packageAction = false) => {
+    const execBeforeStep = roundDown25(execBeforeReal);
+    return (
+      <div className="flex gap-1 justify-center">
+        {[25, 50, 75, 100].map(val => {
+          const isPlanned = target === val;
+          const isExecuted = execBeforeStep > 0 && val === execBeforeStep;
+          const color = isPlanned ? 'bg-emerald-600 text-white scale-110 shadow-md ring-2 ring-emerald-300'
+            : isExecuted ? 'bg-slate-500 text-white shadow-sm ring-2 ring-slate-400'
+            : 'bg-slate-100 text-slate-500 hover:bg-emerald-100 hover:text-emerald-700';
+          return (
+            <button key={val} type="button" disabled={disabled} onClick={() => onChange(val)} aria-pressed={isPlanned}
+              aria-label={packageAction ? `Meta de ${val}% para todos os serviços` : undefined}
+              title={isExecuted && !isPlanned ? `${formatPercentBR(execBeforeReal)} já medido` : `Planejar ${val}%`}
+              className={`${planningPercentButtonClass} ${color}`}>
+              {val}%
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderProgressButtons = (activeStep: number | null, progress: number, target: number, prefilledStep: number, disabled: boolean, onChange: (value: number) => void, packageAction = false) => (
+    <div className="flex gap-1 justify-center">
+      {[25, 50, 75, 100].map(val => {
+        const isActive = activeStep === val;
+        const isPrefilled = prefilledStep === val;
+        const activeColor = val >= target ? 'bg-blue-600 ring-blue-300' : 'bg-red-600 ring-red-300';
+        const color = isActive ? `${activeColor} text-white scale-110 shadow-md ring-2`
+          : isPrefilled ? 'ring-2 ring-dashed ring-purple-500 text-purple-700 bg-purple-50'
+          : 'bg-slate-100 text-slate-500 hover:bg-slate-200';
+        return (
+          <button key={val} type="button" disabled={disabled} onClick={() => onChange(val)} aria-pressed={isActive}
+            aria-label={packageAction ? `Realizado de ${val}% para todos os serviços` : undefined}
+            title={isActive ? `${formatPercentBR(progress)} realizado acumulado` : `Registrar ${val}% realizado`}
+            className={`${planningPercentButtonClass} ${color}`}>
+            {val}%
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderWeightedPercent = (label: string, summary: ReturnType<typeof summarizeServicePercent>) => (
+    <output aria-label={`${label} ponderado do pacote`}
+      className={summary.uniform !== null && [25, 50, 75, 100].includes(summary.uniform) ? 'sr-only' : 'text-[10px] font-bold tabular-nums text-slate-700'}>
+      {formatPercentBR(summary.percent)}
+    </output>
+  );
+
   const renderPlanningPackage = (parent: PlanningPackage, tasks: typeof weeklyTasks, expanded: boolean) => {
     const packageTasks = weeklyTasksByPackage.get(parent.id) || tasks;
     const { planned, completed, progressToRecord } = summarizePackage(packageTasks, isTaskLocked);
     const getCost = task => getItemCost(task.itemId);
     const target = summarizeServicePercent(packageTasks, task => task.plannedThisWeek ?? 100, getCost);
     const actual = summarizeServicePercent(packageTasks, task => task.progressThisWeek ?? 0, getCost);
+    const previous = summarizeServicePercent(packageTasks, task => task.executedBeforeRaw ?? task.executedBefore ?? 0, getCost);
     const fullPackageVisible = tasks.length === packageTasks.length;
     const packageIsEditable = fullPackageVisible && packageTasks.every(task => !isTaskLocked(task)) && !isFinalizingWeek && !rowActionSaving;
     const uniformValues = (percent: number) => new Map<string, number>(packageTasks.map(task => [task.id, percent]));
     const showAddServices = expanded && (!hasFinalizedTasks || isWeekBeingEdited) && packagesWithAvailableServices.has(parent.id);
-    const teamsInPackage = new Set(tasks.map(task => task.responsible).filter(Boolean));
-    const teamSummary = teamsInPackage.size > 1 ? `${teamsInPackage.size} equipes` : [...teamsInPackage][0];
+    const teamsInPackage = new Set(packageTasks.map(task => task.responsible).filter(Boolean));
+    const teamSummary = teamsInPackage.size > 1 ? `${teamsInPackage.size} equipes` : [...teamsInPackage][0] || '-- ESCOLHA --';
+    const schedules = packageTasks.map(task => normalizeDailyWork(task.dailyWork));
+    const workDays = [0, 1, 2, 3, 4].map(day => Number(schedules.some(schedule => schedule[day] === 1)));
+    const pending = completed < planned;
+    const filterHint = fullPackageVisible ? undefined : 'Limpe os filtros para editar o pacote inteiro';
     return (
-      <tr key={`package:${parent.id}`} className="bg-slate-50">
-        <th scope="row" colSpan={9} className="px-3 py-2 text-left font-normal">
-          <div className="flex max-w-[calc(100cqw-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1.5">
-            <button type="button" aria-expanded={expanded} aria-label={`Serviços de ${parent.name}, ${parent.floor}`}
+      <tr key={`package:${parent.id}`} className={planningRowStyle(packageTasks.every(isTaskLocked), pending)}>
+        <td className={planningCells.activity}>
+          <div className="flex items-start space-x-1.5">
+            <button type="button" aria-expanded={expanded} aria-label={`Serviços de ${parent.name}, ${parent.floor}`} title={expanded ? 'Recolher serviços' : 'Abrir serviços'}
               onClick={() => setExpandedPlanningPackages(previous => new Map(previous).set(parent.id, !expanded))}
-              className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-600">
-              <span className="text-indigo-700"><PackageChevron expanded={expanded} /></span>
-              <span className="min-w-0">
-                <span className="block break-words text-xs font-bold text-slate-800">{parent.name}</span>
-                <span className="block text-[11px] text-slate-600">{parent.floor}{teamSummary && ` · ${teamSummary}`}</span>
-              </span>
+              className={planningRowActionClass}>
+              <PackageChevron expanded={expanded} />
             </button>
-            {renderPlanningSuccessorAction(`package:${parent.id}`, tasks.map(task => task.id))}
-            <div className="flex max-w-full flex-wrap gap-x-3 gap-y-2 py-1" title={fullPackageVisible ? undefined : 'Limpe os filtros para editar o pacote inteiro'}>
-              <PackagePercentControls label="Meta" percentage={formatPercentBR(target.percent)} uniform={target.uniform}
-                disabled={!packageIsEditable} onChange={percent => recordWeeklyTargets(uniformValues(percent))} />
-              <PackagePercentControls label="Realizado" percentage={formatPercentBR(actual.percent)} uniform={actual.uniform}
-                disabled={!packageIsEditable} onChange={percent => recordWeeklyProgress(uniformValues(percent))} />
-            </div>
-            <span className={`ml-1 text-[11px] font-medium ${planned > 0 && completed === planned ? 'text-emerald-700' : 'text-slate-600'}`}>
-              {planned > 0 ? `${completed} de ${planned} com meta atingida` : 'Sem meta na semana'}
-            </span>
-            {fullPackageVisible && progressToRecord.size > 0 && (
-              <button type="button" disabled={isFinalizingWeek || rowActionSaving} onClick={() => recordWeeklyProgress(progressToRecord)}
-                className="cursor-pointer rounded-md border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:opacity-50">
-                Marcar meta cumprida
-              </button>
-            )}
+            <div className={planningActivityNameClass} title={parent.name}>{parent.name}</div>
             {showAddServices && (
-              <button type="button" onClick={() => openPlanningDrawer(parent)}
-                className="cursor-pointer rounded-md px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-600">
-                Adicionar serviços
-              </button>
+              <button type="button" onClick={() => openPlanningDrawer(parent)} className={`${planningRowActionClass} font-bold`}
+                title="Adicionar serviços" aria-label="Adicionar serviços">+</button>
             )}
+            {renderPlanningSuccessorAction(`package:${parent.id}`, tasks.map(task => task.id))}
           </div>
-        </th>
+          <div className={planningActivityFloorClass}>{parent.floor}</div>
+        </td>
+        <td className={planningCells.team}>{renderPlanningTeam(teamSummary)}</td>
+        <td className={planningCells.staffing} />
+        <td className={planningCells.target} title={filterHint}>
+          <div className="flex flex-col items-center gap-1" role="group" aria-label="Meta do pacote">
+            {renderTargetButtons(target.uniform, previous.percent, !packageIsEditable, percent => recordWeeklyTargets(uniformValues(percent)), true)}
+            {renderWeightedPercent('Meta', target)}
+          </div>
+        </td>
+        <td className={planningCells.days} title="Dias previstos nos serviços do pacote"><DaysSelector dailyWork={workDays} disabled /></td>
+        <td className={planningCells.progress} title={filterHint}>
+          <div className="flex flex-col items-center gap-1" role="group" aria-label="Realizado do pacote">
+            {renderProgressButtons(actual.uniform, actual.percent, target.percent, 0, !packageIsEditable, percent => recordWeeklyProgress(uniformValues(percent)), true)}
+            {renderWeightedPercent('Realizado', actual)}
+          </div>
+        </td>
+        <td className={planningCells.delay}>
+          <span className={`text-[10px] font-bold ${pending ? 'text-red-800' : planned ? 'text-emerald-600' : 'text-slate-600'}`}>
+            {planned > 0 ? `${completed} de ${planned} com meta atingida` : 'Sem meta na semana'}
+          </span>
+        </td>
+        <td className={planningCells.notes} />
+        <td className={planningCells.actions}>
+          {fullPackageVisible && progressToRecord.size > 0 && (
+            <button type="button" disabled={isFinalizingWeek || rowActionSaving} onClick={() => recordWeeklyProgress(progressToRecord)}
+              title="Marcar meta cumprida" aria-label="Marcar meta cumprida"
+              className="mx-auto grid size-6 cursor-pointer place-items-center rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:opacity-50">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                <path d="m5 12 4 4L19 6" />
+              </svg>
+            </button>
+          )}
+        </td>
       </tr>
     );
   };
@@ -6038,7 +6134,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
           </div>
         </div>
 
-        <div className="@container overflow-x-auto md:overflow-x-visible rounded-xl border border-slate-200">
+        <div className="overflow-x-auto md:overflow-x-visible rounded-xl border border-slate-200">
           <table className="w-full text-xs text-left border-collapse">
             <thead className="bg-slate-800 md:sticky md:top-[118px] md:z-20">
               <tr className="bg-slate-800 text-white uppercase text-[9px] tracking-tight">
@@ -6153,8 +6249,8 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                 const rowAction = planningRowAction?.kind === 'edit-extra' && planningRowAction.taskId === t.id && planningRowAction.anchor.isConnected
                   ? planningRowAction : null;
                 return (
-                  <tr key={t.id} className={`hover:bg-slate-50 transition ${isTaskLocked(t) ? 'bg-slate-100/70 opacity-75' : showDelayAlert && (progVal > 0 || currentPlan > 0) ? 'bg-red-50/40' : ''}`}>
-                    <td className={`p-3 border-r ${row.nested ? 'pl-9' : ''}`}>
+                  <tr key={t.id} className={planningRowStyle(isTaskLocked(t), showDelayAlert && (progVal > 0 || currentPlan > 0))}>
+                    <td className={`${planningCells.activity}${row.nested ? ' pl-9' : ''}`}>
                       <div className="flex items-start space-x-1.5">
                         {t.finalized && <span className="text-[10px] text-slate-500 mt-0.5" title="Semana Finalizada">🔒</span>}
                         {t.isManual && (
@@ -6167,7 +6263,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                             Fora do planejado
                           </span>
                         )}
-                        <div className="font-black text-slate-800 uppercase tracking-tight text-[11px] leading-tight line-clamp-2 break-words whitespace-normal flex-1" title={t.activityName}>{t.activityName}</div>
+                        <div className={planningActivityNameClass} title={t.activityName}>{t.activityName}</div>
                         {!isTaskLocked(t) && !t.serviceComplement && editingComplementTaskId !== t.id && (
                           <button
                             onClick={(e) => {
@@ -6281,14 +6377,10 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                           )}
                         </div>
                       )}
-                      {!row.nested && <div className="text-[9px] font-bold text-indigo-600 uppercase mt-0.5">{t.floor}</div>}
+                      {!row.nested && <div className={planningActivityFloorClass}>{t.floor}</div>}
                     </td>
-                    <td className="p-3 border-r text-center align-middle">
-                      <div className="relative w-full min-h-[32px] flex items-center justify-center bg-slate-100 border border-slate-200 rounded-lg py-1 px-1.5 hover:bg-slate-200 transition-colors">
-                        <div className="text-[10px] font-black uppercase text-slate-800 leading-tight whitespace-normal break-words text-center pr-3">
-                          {t.responsible || '-- ESCOLHA --'}
-                        </div>
-                        <div className="absolute right-1 text-[8px] text-slate-500 pointer-events-none">▼</div>
+                    <td className={planningCells.team}>
+                      {renderPlanningTeam(t.responsible || '-- ESCOLHA --', (
                         <select
                           disabled={isTaskLocked(t)}
                           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
@@ -6298,9 +6390,9 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                           <option value="">-- Escolha --</option>
                           {teams.map(team => <option key={team} value={team}>{team}</option>)}
                         </select>
-                      </div>
+                      ))}
                     </td>
-                    <td className="p-3 border-r text-center">
+                    <td className={planningCells.staffing}>
                       <input
                         type="number"
                         min="0"
@@ -6313,66 +6405,15 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                         }}
                       />
                     </td>
-                    <td className="p-3 border-r bg-emerald-50/30">
-                      <div className="flex gap-1 justify-center">
-                        {[25, 50, 75, 100].map(val => {
-                          const execBeforeReal = t.executedBeforeRaw ?? t.executedBefore ?? 0;
-                          const execBeforeStep = roundDown25(execBeforeReal);
-                          const isPlanned = currentPlan === val;
-                          const isExecuted = execBeforeStep > 0 && val === execBeforeStep;
-                          // Priority: green (planned) > dark-gray (executed) > default
-                          let btnClass = 'bg-slate-100 text-slate-500 hover:bg-emerald-100 hover:text-emerald-700';
-                          let ring = '';
-                          if (isPlanned) {
-                            btnClass = 'bg-emerald-600 text-white scale-110 shadow-md';
-                            ring = 'ring-2 ring-emerald-300';
-                          } else if (isExecuted) {
-                            btnClass = 'bg-slate-500 text-white shadow-sm';
-                            ring = 'ring-2 ring-slate-400';
-                          }
-                          return (
-                            <button
-                              key={val}
-                              disabled={isTaskLocked(t)}
-                              onClick={() => handlePlannedChange(t.id, val)}
-                              title={isExecuted && !isPlanned ? `${formatPercentBR(execBeforeReal)} já medido` : `Planejar ${val}%`}
-                              className={`w-7 h-7 rounded-full text-[9px] font-black flex items-center justify-center transition-all ${btnClass} ${ring} disabled:opacity-50 disabled:cursor-default`}
-                            >{val}%</button>
-                          );
-                        })}
-                      </div>
+                    <td className={planningCells.target}>
+                      {renderTargetButtons(currentPlan, t.executedBeforeRaw ?? t.executedBefore ?? 0, isTaskLocked(t), value => handlePlannedChange(t.id, value))}
                     </td>
-                    <td className="p-3 border-r align-middle bg-slate-50/50">
+                    <td className={planningCells.days}>
                       <DaysSelector dailyWork={t.dailyWork} disabled={isTaskLocked(t)} onChange={(newDW) => handleDailyWorkChange(t.id, newDW)} />
                     </td>
-                    <td className="p-3 border-r">
+                    <td className={planningCells.progress}>
                       <div className="flex flex-col items-center gap-1">
-                        <div className="flex gap-1 justify-center">
-                          {[25, 50, 75, 100].map(val => {
-                            const progStep = roundDown25(progressDisplayVal);
-                            const prefilledStep = roundDown25(t.preFilledProgress);
-                            const isActive = progStep > 0 && progStep === val;
-                            const isPrefilled = prefilledStep > 0 && prefilledStep === val;
-                            const isOk = val > currentPlan || val === currentPlan;
-                            const btnColor = isOk ? 'bg-blue-600 ring-blue-300' : 'bg-red-600 ring-red-300';
-                            
-                            let prefillClass = '';
-                            if (isPrefilled && !isActive) {
-                              prefillClass = 'ring-2 ring-dashed ring-purple-500 text-purple-700 bg-purple-50';
-                            }
-                            return (
-                              <button
-                                key={val}
-                                disabled={isTaskLocked(t)}
-                                onClick={() => handleWeeklyProgressChange(t.id, val)}
-                                title={isActive ? `${formatPercentBR(progressDisplayVal)} realizado acumulado` : `Registrar ${val}% realizado`}
-                                className={`w-7 h-7 rounded-full text-[9px] font-black flex items-center justify-center transition-all ${isActive ? `${btnColor} text-white scale-110 shadow-md ring-2` : prefillClass ? prefillClass : 'bg-slate-100 text-slate-500 hover:bg-slate-200'} disabled:opacity-50 disabled:cursor-default`}
-                              >
-                                {val}%
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {renderProgressButtons(roundDown25(progressDisplayVal), progressDisplayVal, currentPlan, roundDown25(t.preFilledProgress), isTaskLocked(t), value => handleWeeklyProgressChange(t.id, value))}
                         {t.preFilledProgress !== undefined && (
                           <div className="text-[8px] font-black text-purple-700 uppercase tracking-tight bg-purple-100/70 border border-purple-200 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 mt-0.5" title={`Sugestão da equipe enviada em ${t.preFilledAt || ''}`}>
                             <span>📲 Sugerido: {t.preFilledProgress}%</span>
@@ -6380,7 +6421,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                         )}
                       </div>
                     </td>
-                    <td className="p-3 border-r text-center align-middle">
+                    <td className={planningCells.delay}>
                       {showDelayAlert ? (
                         <div className="space-y-1">
                           <DelayReasonSelect
@@ -6397,7 +6438,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                         <span className="text-[10px] font-bold text-emerald-600">✓ Conforme</span>
                       )}
                     </td>
-                    <td className="p-3 border-r">
+                    <td className={planningCells.notes}>
                       <div className="space-y-1">
                         <div className="flex items-start space-x-1.5">
                           <textarea
@@ -6442,7 +6483,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                         )}
                       </div>
                     </td>
-                    <td className="p-3 text-center">
+                    <td className={planningCells.actions}>
                       <div className="flex items-center justify-center gap-2">
                         {t.preFilledProgress !== undefined && (
                           <button

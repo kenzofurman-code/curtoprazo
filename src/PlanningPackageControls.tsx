@@ -10,30 +10,6 @@ export function PackageChevron({ expanded }: { expanded: boolean }) {
   );
 }
 
-export function PackagePercentControls({ label, percentage, uniform, disabled, onChange }: {
-  label: string; percentage: string; uniform: number | null; disabled: boolean; onChange: (percent: number) => void;
-}) {
-  return (
-    <div role="group" aria-label={`${label} do pacote`} className="space-y-1">
-      <div className="flex items-baseline justify-between gap-2 text-[11px] leading-none">
-        <span className="font-semibold text-slate-700">{label}</span>
-        <output aria-label={`${label} ponderado do pacote`} className="font-bold tabular-nums text-slate-900">{percentage}</output>
-      </div>
-      <div className="flex gap-1">
-        {[25, 50, 75, 100].map(value => (
-          <button key={value} type="button" aria-label={`${label} de ${value}% para todos os serviços`} aria-pressed={uniform === value}
-            disabled={disabled} onClick={() => onChange(value)}
-            className={`size-7 rounded-full border text-[9px] font-bold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-600 disabled:opacity-60 ${uniform === value
-              ? 'border-indigo-600 bg-indigo-600 text-white'
-              : 'border-slate-200 bg-white text-slate-700 enabled:cursor-pointer enabled:hover:border-indigo-300 enabled:hover:bg-indigo-50'}`}>
-            {value}%
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export function DrawerPackage({ name, floor, total, selected, onSelect, children }: {
   name: string; floor: string; total: number; selected: number; onSelect: (checked: boolean) => void; children: ReactNode;
 }) {
