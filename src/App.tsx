@@ -19,8 +19,8 @@ import { finalizePlanningWeek, reopenPlanningWeek, ClosedNextWeekError } from '.
 import { indexPlanningDependencies } from './planningSuccessors';
 import PlanningRowPopover from './PlanningRowPopover';
 import { DrawerPackage, PackageChevron, PackageTextField } from './PlanningPackageControls';
-import { groupPlanningItems, indexPlanningPackages, packageProgressStep, summarizePackage, summarizeServicePercent, unionWorkDays } from './planningPackages';
-import type { PlanningPackage } from './planningPackages';
+import { getWeeklyPackagePercents, groupPlanningItems, hasIndividualProgress, indexPlanningPackages, packageProgressStep, summarizePackage, summarizeServicePercent, unionWorkDays } from './planningPackages';
+import type { PlanningPackage, ProgressEntrySource } from './planningPackages';
 import { planningPackageDetailsDocumentId, usePlanningPackageDetails } from './usePlanningPackageDetails';
 import type { PackageDetails, WeekPackageDetailsPatch } from './usePlanningPackageDetails';
 
@@ -3492,6 +3492,7 @@ const App = () => {
           updatedPlanning[existingIndex] = {
             ...task,
             progressThisWeek: Math.min(100, nextProgressThisWeek),
+            progressEntrySource: 'service',
             budgetDiffIds: Array.from(new Set([...(task.budgetDiffIds || []), ...itemDiffIds])),
             observations: task.observations || 'Avanço preenchido por diferença entre versões de orçamento',
             lastUpdatedBy: plannerUsername || 'Sistema'
@@ -3514,6 +3515,7 @@ const App = () => {
           executedBefore: previousProgress,
           plannedThisWeek: 0,
           progressThisWeek: importedProgress,
+          progressEntrySource: 'service',
           finishDate: diff.end || cronoMatch?.end || toLocalDateString(new Date()),
           dailyWork: [1, 1, 1, 1, 1],
           observations: 'Fora do planejado: avanco detectado por diferenca entre versoes de orcamento',
@@ -3830,18 +3832,20 @@ const App = () => {
     recordWeeklyTargets(new Map([[taskId, (task.plannedThisWeek ?? 100) === value ? 0 : value]]));
   };
 
-  const recordWeeklyProgress = (progressByTaskId: ReadonlyMap<string, number>) => {
+  const recordWeeklyProgress = (progressByTaskId: ReadonlyMap<string, number>, source: ProgressEntrySource = 'service') => {
     if (finalizingWeekRef.current || !progressByTaskId.size) return;
     let changed = false;
     const changedScheduledTasks = [];
     const updatedPlanning = planning.map(task => {
       const newProgress = progressByTaskId.get(task.id);
-      if (task.weekId !== currentWeekId || newProgress === undefined || isTaskLocked(task) || newProgress === (task.progressThisWeek ?? 0)) return task;
+      if (task.weekId !== currentWeekId || newProgress === undefined || isTaskLocked(task)) return task;
+      const progressChanged = newProgress !== (task.progressThisWeek ?? 0);
+      if (!progressChanged && task.progressEntrySource === source) return task;
       changed = true;
-      if (!task.isManual) changedScheduledTasks.push(task);
+      if (progressChanged && !task.isManual) changedScheduledTasks.push(task);
       return {
-        ...task, progressThisWeek: newProgress,
-        delayReason: newProgress >= (task.plannedThisWeek ?? 100) ? '' : task.delayReason,
+        ...task, progressThisWeek: newProgress, progressEntrySource: source,
+        delayReason: progressChanged && newProgress >= (task.plannedThisWeek ?? 100) ? '' : task.delayReason,
         lastUpdatedBy: plannerUsername || 'Sistema'
       };
     });
@@ -4647,6 +4651,7 @@ const App = () => {
         return {
           ...t,
           progressThisWeek: t.preFilledProgress !== undefined ? t.preFilledProgress : t.progressThisWeek,
+          progressEntrySource: t.preFilledProgress !== undefined ? 'service' : t.progressEntrySource,
           delayReason: t.preFilledDelayReason !== undefined ? t.preFilledDelayReason : t.delayReason,
           observations: t.preFilledObservations !== undefined ? t.preFilledObservations : t.observations,
           lastUpdatedBy: t.responsible ? `Equipe: ${t.responsible}` : 'Equipe',
@@ -4708,7 +4713,7 @@ const App = () => {
     const tasksToPrint = filteredWeeklyTasks.length > 0 ? filteredWeeklyTasks : weeklyTasks;
     const projectName = projects.find(p => p.id === selectedProjectId)?.name || 'Planejamento Semanal';
 
-    const rows = tasksToPrint.map(t => ({
+    const createPrintRow = (t, group: { packageId?: string; isPackageChild?: boolean; packageMet?: boolean; responsibleTeams?: string[] } = {}) => ({
       activityName: t.activityName || '',
       serviceInstruction: getSimpleServiceInstruction(t),
       serviceComplement: t.serviceComplement || '',
@@ -4723,7 +4728,28 @@ const App = () => {
       observations: t.observations || '',
       finalized: !!t.finalized,
       isManual: !!t.isManual,
-    }));
+      ...group
+    });
+
+    const rows = groupPlanningItems(tasksToPrint, task => task.isManual ? undefined : packageByService.get(task.itemId)).flatMap(group => {
+      if (group.kind === 'service') return [createPrintRow(group.item)];
+
+      const { parent, items } = group;
+      const { target, actual, previous } = getWeeklyPackagePercents(items, task => getItemCost(task.itemId));
+      const { planned, completed } = summarizePackage(items, () => true);
+      const details = packageDetails.details?.[parent.id];
+      const responsibleTeams = Array.from(new Set<string>(items.map(task => task.responsible).filter(Boolean)));
+      const summary = createPrintRow({
+        activityName: parent.name, floor: parent.floor, responsible: responsibleTeams.join(' / '),
+        serviceComplement: details?.serviceComplement, efetivo: details?.efetivo, observations: details?.observations,
+        delayReason: completed < planned ? details?.delayReason : '',
+        executedBefore: Number(previous.percent.toFixed(2)), plannedThisWeek: Number(target.percent.toFixed(2)),
+        progressThisWeek: Number(actual.percent.toFixed(2)), finalized: items.every(task => task.finalized),
+        dailyWork: unionWorkDays(items.map(task => normalizeDailyWork(task.dailyWork, task.dailyWorkExplicit))), dailyWorkExplicit: true
+      }, { packageId: parent.id, packageMet: completed === planned, responsibleTeams });
+
+      return hasIndividualProgress(items) ? [summary, ...items.map(task => createPrintRow(task, { packageId: parent.id, isPackageChild: true }))] : [summary];
+    });
 
     const dayLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'];
     const dayDates = [0,1,2,3,4].map(i => {
@@ -4746,11 +4772,12 @@ const App = () => {
       return isWithinRange && weather ? getWeatherEmoji(weather.icon) : '';
     });
 
-    const rowsJson = JSON.stringify(rows);
+    const rowsJson = JSON.stringify(rows).replace(/</g, '\\u003c');
     const dayLabelsJson = JSON.stringify(dayLabels);
     const dayDatesJson = JSON.stringify(dayDates);
-    const teamOptionsJson = JSON.stringify(Array.from(new Set(rows.map(r => r.responsible).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR')));
-    const totalCount = tasksToPrint.length;
+    const teamOptionsJson = JSON.stringify(Array.from(new Set(rows.flatMap(row => row.responsibleTeams || [row.responsible]).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, 'pt-BR'))).replace(/</g, '\\u003c');
+    const totalCount = rows.length;
     const genTime = formatTimestamp(new Date());
 
     const htmlContent = `<!DOCTYPE html>
@@ -4823,6 +4850,7 @@ const App = () => {
   td{padding:5px 8px;vertical-align:middle;border-right:1px solid #e2e8f0;font-size:10px}
   td:last-child{border-right:none}
   .act-name{font-weight:800;text-transform:uppercase;font-size:10px;line-height:1.3}
+  .package-service .act-name{padding-left:1em;font-weight:700}
   .floor-cell{font-size:9px;font-weight:800;color:#4f46e5;text-transform:uppercase;white-space:normal;word-break:break-word}
   .badge{display:inline-block;padding:2px 6px;border-radius:999px;font-size:8px;font-weight:900;text-transform:uppercase;letter-spacing:.04em}
   .badge-green{background:#dcfce7;color:#15803d}
@@ -4885,7 +4913,7 @@ const App = () => {
     <div class="col-toggles">
       <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('ct',this.checked)"> Equipe</label>
       <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cn',this.checked)"> #</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cs',this.checked)"> Servico</label>
+      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cs',this.checked)"> Atividade</label>
       <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cf',this.checked)"> Pavimento</label>
       <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('ce',this.checked)"> Efetivo</label>
       <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cb',this.checked)"> % Anterior</label>
@@ -4931,7 +4959,7 @@ const App = () => {
       <tr>
         <th class="ct" onclick="st('responsible')">Equipe<span class="si" id="si-responsible"></span></th>
         <th class="cn" onclick="st('num')">#<span class="si" id="si-num"></span></th>
-        <th class="cs" onclick="st('activityName')">Servico<span class="si" id="si-activityName"></span></th>
+        <th class="cs" onclick="st('activityName')">Atividade<span class="si" id="si-activityName"></span></th>
         <th class="cf" onclick="st('floor')">Pavimento<span class="si" id="si-floor"></span></th>
         <th class="ce" onclick="st('efetivo')" style="text-align:center">Efetivo<span class="si" id="si-efetivo"></span></th>
         <th class="cb" onclick="st('executedBefore')" style="text-align:center">% Anterior<span class="si" id="si-executedBefore"></span></th>
@@ -4973,7 +5001,8 @@ var serviceTextMode='default';
 var teamPalette=['#facc15','#22c55e','#3b82f6','#ef4444','#a855f7','#f97316','#14b8a6','#ec4899','#6366f1','#84cc16','#06b6d4','#d946ef'];
 var teamColors={};
 teamOptions.forEach(function(team,idx){teamColors[team]=teamPalette[idx%teamPalette.length];});
-function gso(t){if(t.finalized)return 3;var p=t.progressThisWeek,pl=t.plannedThisWeek;if(p>=pl&&pl>0)return 0;if(p<pl&&pl>0&&p>0)return 1;return 2;}
+function met(t){return t.plannedThisWeek>0&&(t.packageMet===undefined?t.progressThisWeek>=t.plannedThisWeek:t.packageMet);}
+function gso(t){if(t.finalized)return 3;if(met(t))return 0;if(t.plannedThisWeek>0&&t.progressThisWeek>0)return 1;return 2;}
 function sv(t,k){if(k==='status')return gso(t);var v=t[k];return typeof v==='number'?v:(v||'').toString().toLowerCase();}
 function tc(team){return teamColors[team]||'#f1f5f9';}
 function fg(hex){
@@ -5049,20 +5078,27 @@ document.addEventListener('click',function(e){
 function rt(){var sorted=allRows.slice();
   if(filterText){
     sorted=sorted.filter(function(t){
-      return (t.responsible||'').toLowerCase().indexOf(filterText)!==-1;
+      return (t.responsibleTeams||[t.responsible||'']).some(function(team){return team.toLowerCase().indexOf(filterText)!==-1;});
     });
   }
   if(selectedTeams.length){
-    sorted=sorted.filter(function(t){return selectedTeams.indexOf(t.responsible||'')!==-1;});
+    sorted=sorted.filter(function(t){return (t.responsibleTeams||[t.responsible||'']).some(function(team){return selectedTeams.indexOf(team)!==-1;});});
   }
   if(sk){sorted.sort(function(a,b){var va=sv(a,sk),vb=sv(b,sk);if(va<vb)return sd==='asc'?-1:1;if(va>vb)return sd==='asc'?1:-1;return 0;});}
+  var childrenByPackage=new Map();
+  sorted.forEach(function(t){
+    if(!t.isPackageChild)return;
+    if(!childrenByPackage.has(t.packageId))childrenByPackage.set(t.packageId,[]);
+    childrenByPackage.get(t.packageId).push(t);
+  });
+  sorted=sorted.filter(function(t){return !t.isPackageChild;}).flatMap(function(t){return [t].concat(childrenByPackage.get(t.packageId)||[]);});
   var cntEl=document.getElementById('activity-count');
   if(cntEl){cntEl.textContent=sorted.length;}
   var tb=document.getElementById('pb');
   if(!sorted.length){tb.innerHTML='<tr class="empty-row"><td colspan="12">Nenhuma atividade encontrada com o filtro aplicado.</td></tr>';return;}
   tb.innerHTML=sorted.map(function(t,i){
     var prog=t.progressThisWeek,planned=t.plannedThisWeek;
-    var isOk=prog>=planned&&planned>0,isDel=prog<planned&&planned>0;
+    var isOk=met(t),isDel=!isOk&&planned>0;
     var rc=t.finalized?'finalized':isOk?'ok':isDel?'delayed':'';
     var pb2=prog===0?'<span class="badge badge-gray">0%</span>':isOk?'<span class="badge badge-green">'+prog+'%</span>':'<span class="badge badge-red">'+prog+'%</span>';
     var plb='<span class="badge badge-blue">'+planned+'%</span>';
@@ -5074,18 +5110,18 @@ function rt(){var sorted=allRows.slice();
     var serviceText=serviceTextMode==='whatsapp'?t.serviceInstruction:(t.activityName+complement+' · '+(t.floor||'-')+' · meta '+planned+'%');
     var team=t.responsible||'-';
     var teamBg=tc(team);
-    return '<tr class="'+rc+'">'+
-      '<td class="ct team-cell" style="--team-bg:'+teamBg+';--team-fg:'+fg(teamBg)+';font-weight:900;white-space:nowrap;text-align:center">'+esc(team)+'</td>'+
+    return '<tr class="'+rc+(t.isPackageChild?' package-service':'')+'">'+
+      '<td class="ct team-cell" style="--team-bg:'+teamBg+';--team-fg:'+fg(teamBg)+';font-weight:900;white-space:'+(t.responsibleTeams&&t.responsibleTeams.length>1?'normal':'nowrap')+';text-align:center">'+esc(team)+'</td>'+
       '<td class="cn" style="color:#94a3b8;font-weight:900;font-size:9px;text-align:center">'+(i+1)+'</td>'+
       '<td class="cs"><div class="act-name">'+esc(serviceText)+mb+'</div></td>'+
-      '<td class="cf"><span class="floor-cell">'+(t.floor||'-')+'</span></td>'+
-      '<td class="ce" style="text-align:center;font-weight:700">'+(t.efetivo !== undefined && t.efetivo !== null && t.efetivo !== '' ? t.efetivo : '-')+'</td>'+
+      '<td class="cf"><span class="floor-cell">'+esc(t.floor||'-')+'</span></td>'+
+      '<td class="ce" style="text-align:center;font-weight:700">'+(t.efetivo !== undefined && t.efetivo !== null && t.efetivo !== '' ? esc(String(t.efetivo)) : '-')+'</td>'+
       '<td class="cb" style="text-align:center">'+bb+'</td>'+
       '<td class="cp" style="text-align:center">'+plb+'</td>'+
       '<td class="cd">'+dh+'</td>'+
       '<td class="cpr" style="text-align:center">'+pb2+'</td>'+
-      '<td class="cdr" style="font-size:9px;color:#b91c1c">'+(t.delayReason||'<span style="color:#94a3b8">-</span>')+'</td>'+
-      '<td class="co" style="font-size:9px;color:#475569">'+(t.observations||'<span style="color:#94a3b8">-</span>')+'</td>'+
+      '<td class="cdr" style="font-size:9px;color:#b91c1c">'+(t.delayReason?esc(t.delayReason):'<span style="color:#94a3b8">-</span>')+'</td>'+
+      '<td class="co" style="font-size:9px;color:#475569">'+(t.observations?esc(t.observations):'<span style="color:#94a3b8">-</span>')+'</td>'+
       '<td class="cst" style="text-align:center">'+sb+'</td>'+
     '</tr>';}).join('');
   Object.keys(hiddenCols).forEach(function(c){
@@ -6062,10 +6098,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
     const selectedCount = taskIds.filter(id => selectedTaskIds.includes(id)).length;
     const rowId = `package:${urlUserId || selectedProjectId}:${currentWeekId}:${parent.id}`;
     const { planned, completed, progressToRecord } = summarizePackage(packageTasks, isTaskLocked);
-    const getCost = task => getItemCost(task.itemId);
-    const target = summarizeServicePercent(packageTasks, task => task.plannedThisWeek ?? 100, getCost);
-    const actual = summarizeServicePercent(packageTasks, task => task.progressThisWeek ?? 0, getCost);
-    const previous = summarizeServicePercent(packageTasks, task => task.executedBeforeRaw ?? task.executedBefore ?? 0, getCost);
+    const { target, actual, previous } = getWeeklyPackagePercents(packageTasks, task => getItemCost(task.itemId));
     const fullPackageVisible = tasks.length === packageTasks.length;
     const childrenAreEditable = packageTasks.every(task => !isTaskLocked(task)) && !isFinalizingWeek && !rowActionSaving;
     const packageIsEditable = fullPackageVisible && childrenAreEditable;
@@ -6148,7 +6181,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
         <td className={planningCells.progress} title={filterHint}>
           <div className="flex flex-col items-center gap-1" role="group" aria-label="Realizado do pacote">
             {renderProgressButtons(packageProgressStep(actual.percent), actual.percent, target.percent, 0,
-              !packageIsEditable, percent => recordWeeklyProgress(uniformValues(percent)), !pending)}
+              !packageIsEditable, percent => recordWeeklyProgress(uniformValues(percent), 'package'), !pending)}
           </div>
         </td>
         <td className={planningCells.delay} title={planSummary}>
@@ -6171,7 +6204,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
         <td className={planningCells.actions}>
           <div className="flex items-center justify-center gap-1.5">
             {fullPackageVisible && progressToRecord.size > 0 && (
-              <button type="button" disabled={isFinalizingWeek || rowActionSaving} onClick={() => recordWeeklyProgress(progressToRecord)}
+              <button type="button" disabled={isFinalizingWeek || rowActionSaving} onClick={() => recordWeeklyProgress(progressToRecord, 'package')}
                 title="Marcar meta cumprida" aria-label="Marcar meta cumprida"
                 className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:opacity-50">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">

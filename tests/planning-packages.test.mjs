@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupPlanningItems, indexPlanningPackages, packageProgressStep, summarizePackage, summarizeServicePercent, unionWorkDays } from '../src/planningPackages.ts';
+import { groupPlanningItems, hasIndividualProgress, indexPlanningPackages, packageProgressStep, summarizePackage, summarizeServicePercent, unionWorkDays } from '../src/planningPackages.ts';
 
 test('agrupa os serviços pelo pacote do cronograma e pelo pavimento', () => {
   const packageRow = (id, floor) => ({ id, floor, macro: 'Revestimento', service: 'Revestimento', isParent: true });
@@ -55,4 +55,11 @@ test('a mãe marca o degrau inteiro inferior sem arredondar o valor gravado nas 
   assert.equal(result.percent, 60);
   assert.equal(packageProgressStep(result.percent), 50);
   assert.deepEqual([0, 24.9, 25, 49.9, 74.9, 75, 99.9, 100].map(packageProgressStep), [0, 0, 25, 25, 50, 75, 75, 100]);
+});
+
+test('um apontamento individual a zero ou um realizado de legado detalha o pacote', () => {
+  assert.equal(hasIndividualProgress([{ progressThisWeek: 0 }]), false);
+  assert.equal(hasIndividualProgress([{ progressThisWeek: 100, progressEntrySource: 'package' }]), false);
+  assert.equal(hasIndividualProgress([{ progressThisWeek: 0, progressEntrySource: 'service' }]), true);
+  assert.equal(hasIndividualProgress([{ progressThisWeek: 50 }]), true);
 });

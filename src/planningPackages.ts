@@ -50,6 +50,23 @@ type WeeklyService = {
   carryOverPlannedTarget?: number;
 };
 
+export type ProgressEntrySource = 'package' | 'service';
+
+export function hasIndividualProgress(services: ReadonlyArray<{ progressThisWeek?: number; progressEntrySource?: ProgressEntrySource }>) {
+  return services.some(service => service.progressEntrySource === 'service' ||
+    (service.progressEntrySource !== 'package' && Number(service.progressThisWeek ?? 0) > 0));
+}
+
+export function getWeeklyPackagePercents<T extends WeeklyService & { executedBefore?: number; executedBeforeRaw?: number }>(
+  services: readonly T[], costFor: (service: T) => number
+) {
+  return {
+    target: summarizeServicePercent(services, service => service.plannedThisWeek ?? 100, costFor),
+    actual: summarizeServicePercent(services, service => service.progressThisWeek ?? 0, costFor),
+    previous: summarizeServicePercent(services, service => service.executedBeforeRaw ?? service.executedBefore ?? 0, costFor)
+  };
+}
+
 export function unionWorkDays(schedules: readonly number[][]) {
   return [0, 1, 2, 3, 4].map(day => Number(schedules.some(schedule => schedule[day] === 1)));
 }

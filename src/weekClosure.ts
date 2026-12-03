@@ -108,7 +108,7 @@ export function finalizePlanningWeek({
       assertEditable();
       const {
         preFilledProgress, preFilledDelayReason, preFilledObservations, preFilledAt,
-        finalizedAt, finalizedBy, dailyWorkExplicit, ...base
+        finalizedAt, finalizedBy, dailyWorkExplicit, progressEntrySource, ...base
       } = source;
       result.push({
         ...base, id: makeId(), weekId: nextWeekId, finalized: false,

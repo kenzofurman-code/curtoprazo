@@ -96,9 +96,10 @@ test('remove saldo obsoleto sem apagar atividade com lançamento posterior', () 
 });
 
 test('preserva uma seleção explícita sem dias apenas na semana em que foi editada', () => {
-  const first = close([task('a', { dailyWorkExplicit: true })]);
+  const first = close([task('a', { dailyWorkExplicit: true, progressEntrySource: 'service' })]);
   const carry = next(first)[0];
   assert.equal(carry.dailyWorkExplicit, undefined);
+  assert.equal(carry.progressEntrySource, undefined);
 
   const scheduled = { ...carry, dailyWorkExplicit: true };
   const finished = task('a', { progressThisWeek: 100 });
