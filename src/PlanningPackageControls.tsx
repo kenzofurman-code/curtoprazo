@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
-export function PackageTextField({ label, value, placeholder, className, disabled, textarea = false, autoFocus = false, onCommit }: {
-  label: string; value: string; placeholder: string; className: string; disabled: boolean;
-  textarea?: boolean; autoFocus?: boolean; onCommit: (value: string) => Promise<boolean>;
+export function PackageTextField({ label, value, placeholder, className, disabled, textarea = false, type = 'text', autoFocus = false, onCommit }: {
+  label: string; value: string; placeholder?: string; className: string; disabled: boolean;
+  textarea?: boolean; type?: 'text' | 'number'; autoFocus?: boolean; onCommit: (value: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const inputProps = {
@@ -16,7 +16,8 @@ export function PackageTextField({ label, value, placeholder, className, disable
   };
 
   return textarea ? <textarea {...inputProps} /> : (
-    <input type="text" {...inputProps} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+    <input type={type} min={type === 'number' ? 0 : undefined} {...inputProps}
+      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
   );
 }
 

@@ -21,7 +21,7 @@ import PlanningRowPopover from './PlanningRowPopover';
 import { DrawerPackage, PackageChevron, PackageTextField } from './PlanningPackageControls';
 import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent, unionWorkDays } from './planningPackages';
 import type { PlanningPackage } from './planningPackages';
-import { usePlanningPackageDetails } from './usePlanningPackageDetails';
+import { planningPackageDetailsDocumentId, usePlanningPackageDetails } from './usePlanningPackageDetails';
 import type { PackageDetails } from './usePlanningPackageDetails';
 
 declare global {
@@ -356,22 +356,25 @@ type PlanningRowAction = {
 
 const planningRowActionClass = 'grid size-5 shrink-0 cursor-pointer place-items-center rounded-full border border-slate-300 text-slate-600 hover:border-indigo-500 hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600';
 const planningCells = {
-  activity: 'p-3 border-r',
+  activity: 'px-3 py-1.5 border-r',
   team: 'p-3 border-r text-center align-middle',
   staffing: 'p-3 border-r text-center',
-  target: 'p-3 border-r bg-emerald-50/30',
+  target: 'relative p-3 border-r bg-emerald-50/30',
   days: 'p-3 border-r align-middle bg-slate-50/50',
-  progress: 'p-3 border-r',
-  delay: 'p-3 border-r text-center align-middle',
-  notes: 'p-3 border-r',
+  progress: 'relative p-3 border-r',
+  delay: 'relative p-3 border-r text-center align-middle',
+  notes: 'relative p-3 border-r',
   actions: 'p-3 text-center'
 };
 const planningActivityNameClass = 'font-black text-slate-800 uppercase tracking-tight text-[11px] leading-tight line-clamp-2 break-words whitespace-normal flex-1';
-const planningActivityFloorClass = 'text-[9px] font-bold text-indigo-600 uppercase mt-0.5';
-const planningComplementInputClass = 'p-1 bg-slate-50 border border-slate-200 rounded text-[11px] font-black text-slate-800 uppercase tracking-tight leading-tight w-32 focus:bg-white focus:border-indigo-500';
-const planningNotesInputClass = 'flex-1 bg-slate-50 border border-slate-200 py-1 px-1.5 rounded-lg text-[10px] font-medium disabled:opacity-80 focus:bg-white focus:border-indigo-500 resize-y min-h-[32px] h-[32px] leading-tight overflow-y-auto';
-const planningPendingReasonClass = 'min-h-[32px] bg-red-100/80 border border-red-200 rounded-lg py-1 px-1.5 hover:bg-red-200/80 text-[9px] font-black uppercase text-red-800 leading-tight';
-const planningRowStyle = (locked: boolean, pending: boolean) => `hover:bg-slate-50 transition ${locked ? 'bg-slate-100/70 opacity-75' : pending ? 'bg-red-50/40' : ''}`;
+const planningActivityFloorClass = 'min-w-0 truncate text-[9px] font-bold text-indigo-600 uppercase';
+const planningComplementInputClass = 'h-6 w-32 min-w-0 p-1 bg-slate-50 border border-slate-200 rounded text-[11px] font-black text-slate-800 uppercase tracking-tight leading-tight focus:bg-white focus:border-indigo-500';
+const planningNotesInputClass = 'h-8 min-w-0 flex-1 resize-none bg-slate-50 border border-slate-200 py-1 px-1.5 rounded-lg text-[10px] font-medium disabled:opacity-80 focus:bg-white focus:border-indigo-500 leading-tight overflow-y-auto';
+const planningStaffingInputClass = 'w-9 p-1 bg-slate-100 border border-slate-200 rounded text-[10px] font-bold text-center focus:bg-white focus:border-indigo-500 outline-none';
+const planningPendingReasonClass = 'h-8 bg-red-100/80 border border-red-200 rounded-lg py-0.5 px-1.5 hover:bg-red-200/80 text-[9px] font-black uppercase text-red-800 leading-tight [&>span:first-child]:line-clamp-2';
+const planningSelectionInputClass = 'w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
+const planningRowSublineClass = 'absolute bottom-0.5 inset-x-3 truncate text-center text-[8px] leading-3';
+const planningRowStyle = (locked: boolean, pending: boolean) => `h-[68px] hover:bg-slate-50 transition ${locked ? 'bg-slate-100/70 opacity-75' : pending ? 'bg-red-50/40' : ''}`;
 const planningPercentButtonClass = 'w-7 h-7 rounded-full text-[9px] font-black flex items-center justify-center transition-all disabled:opacity-50 disabled:cursor-default';
 
 const getFamiliesWithBudgetChildren = (items) => new Set(
@@ -2256,7 +2259,8 @@ const App = () => {
       wCache,
       bDiffs,
       bImportVersions,
-      bImportSnapshot
+      bImportSnapshot,
+      packageDetailsRemoval
     } = args;
 
     const resolvedTargetId = targetUserId || urlUserId || selectedProjectId || 'projeto_principal';
@@ -2334,6 +2338,10 @@ const App = () => {
         payload.chunks.forEach(part => batch.set(doc(ref.parent, part.id), { payload: part.payload }));
         batch.set(ref, { [field]: payload.value, payloadRevision });
       });
+      if (packageDetailsRemoval?.packageIds.length) {
+        const detailsRef = doc(docRef.parent, planningPackageDetailsDocumentId(resolvedTargetId, packageDetailsRemoval.weekId));
+        batch.set(detailsRef, Object.fromEntries(packageDetailsRemoval.packageIds.map(id => [id, null])), { merge: true });
+      }
       await batch.commit();
 
       setCronogramaInicial(syncedCrono);
@@ -2367,7 +2375,8 @@ const App = () => {
     forceImmediate = false,
     bDiffs = budgetDiffsRef.current,
     bImportVersions = budgetImportVersionsRef.current,
-    bImportSnapshot: ImportSnapshot | null = budgetImportSnapshotRef.current
+    bImportSnapshot: ImportSnapshot | null = budgetImportSnapshotRef.current,
+    packageDetailsRemoval?: { weekId: string; packageIds: string[] }
   ) => {
     const resolvedTargetId = targetUserId || urlUserId || selectedProjectId || 'projeto_principal';
     if (!db || !resolvedTargetId) return;
@@ -2390,7 +2399,8 @@ const App = () => {
       wCache,
       bDiffs,
       bImportVersions,
-      bImportSnapshot
+      bImportSnapshot,
+      packageDetailsRemoval
     };
 
     if (forceImmediate) {
@@ -3427,6 +3437,9 @@ const App = () => {
     }
     return groups;
   }, [weeklyTasks, packageByService]);
+  const weeklyTasksByPackageRef = useRef(weeklyTasksByPackage);
+  weeklyTasksByPackageRef.current = weeklyTasksByPackage;
+  const packageDetailsContext = weekClosureContextRef.current;
   const packageDetails = usePlanningPackageDetails(db, `artifacts/${appId}/public/data/project_measurements`,
     weeklyTasksByPackage.size && !isTeamMode ? urlUserId || selectedProjectId : '', currentWeekId);
   useEffect(() => {
@@ -3770,9 +3783,11 @@ const App = () => {
     saveToDB(floors, allFloorsData, history, weights, updatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory, matrices);
   };
 
-  const updatePackageDetail = async (packageId: string, field: keyof PackageDetails, value: string) => {
-    if (finalizingWeekRef.current || !weeklyTasksByPackage.get(packageId)?.every(task => !isTaskLocked(task))) return false;
-    if ((packageDetails.details?.[packageId]?.[field] || '') === value) return true;
+  const updatePackageDetail = async <Field extends keyof PackageDetails>(packageId: string, field: Field, value: PackageDetails[Field]) => {
+    const currentTasks = weeklyTasksByPackageRef.current.get(packageId);
+    if (weekClosureContextRef.current !== packageDetailsContext || finalizingWeekRef.current || !currentTasks?.every(task => !isTaskLocked(task))) return false;
+    const previous = packageDetails.details?.[packageId]?.[field] ?? (field === 'efetivo' ? null : '');
+    if (previous === value) return true;
     try {
       return await packageDetails.save(packageId, field, value);
     } catch (error) {
@@ -3995,32 +4010,49 @@ const App = () => {
   };
 
   const handleBulkDelete = () => {
-    if (selectedTaskIds.length === 0) return;
+    if (!selectedTaskIds.length || finalizingWeekRef.current) return;
     triggerConfirm(
       'Excluir Atividades', 
       `Deseja remover as ${selectedTaskIds.length} atividades selecionadas desta semana?`, 
       async () => {
-        const removedTasks = planning.filter(t => selectedTaskIds.includes(t.id) && !isTaskLocked(t));
+        if (finalizingWeekRef.current || !isProjectHydrated) return;
+        const selected = new Set(selectedTaskIds);
+        const removedTasks = weeklyTasks.filter(task => selected.has(task.id) && !isTaskLocked(task));
+        if (!removedTasks.length) return;
         const removedTaskIds = new Set(removedTasks.map(task => task.id));
         const updatedPlanning = planning.filter(t => !removedTaskIds.has(t.id));
         const updatedBudgetDiffs = reopenBudgetDiffsFromTasks(removedTasks);
-        setPlanning(updatedPlanning);
-        setBudgetDiffs(updatedBudgetDiffs);
-        setSelectedTaskIds([]);
-        
-        // Recalcula o progresso físico e sincroniza os dados
+        const packageIds = [...weeklyTasksByPackage.entries()].filter(([, rows]) => rows.every(task => removedTaskIds.has(task.id))).map(([id]) => id);
         const { recalculatedPlanning, updatedFloorsData } = syncPlanningAndPhysical(updatedPlanning, allFloorsData, cronogramaInicial);
-        setPlanning(recalculatedPlanning);
-        setAllFloorsData(updatedFloorsData);
-        await saveToDB(floors, updatedFloorsData, history, weights, recalculatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory, matrices, teamPhones, undefined, projectCity, weatherApiKey, weatherCache, true, updatedBudgetDiffs);
-        setNotification({ message: `${updatedPlanning.length === planning.length ? 0 : planning.length - updatedPlanning.length} atividades removidas do planejamento.`, type: 'success' });
+        const context = weekClosureContextRef.current;
+        const pendingSave = pendingSaveArgsRef.current;
+        finalizingWeekRef.current = true;
+        setRowActionSaving(true);
+        try {
+          await saveToDB(floors, updatedFloorsData, history, weights, recalculatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory,
+            matrices, teamPhones, undefined, projectCity, weatherApiKey, weatherCache, true, updatedBudgetDiffs, undefined, undefined,
+            { weekId: currentWeekId, packageIds });
+          if (weekClosureContextRef.current !== context) return;
+          setPlanning(recalculatedPlanning);
+          setAllFloorsData(updatedFloorsData);
+          setBudgetDiffs(updatedBudgetDiffs);
+          setSelectedTaskIds([]);
+          setNotification({ message: `${removedTasks.length} atividades removidas do planejamento.`, type: 'success' });
+        } catch (error) {
+          if (weekClosureContextRef.current !== context) return;
+          console.error('Erro ao excluir atividades:', error);
+          setNotification({ message: 'Não foi possível excluir as atividades. Tente novamente.', type: 'error' });
+          if (pendingSave && !pendingSaveArgsRef.current) void saveToDB();
+        } finally {
+          finalizingWeekRef.current = false;
+          setRowActionSaving(false);
+        }
       }
     );
   };
 
-  const handleVoiceInput = (taskId) => {
-    const currentTask = planning.find(t => t.id === taskId);
-    if (!currentTask || isTaskLocked(currentTask)) return;
+  const startObservationDictation = (rowId: string, saveTranscript: (transcript: string) => boolean | Promise<boolean>) => {
+    if (listeningTaskId || micConnectingTaskId) return;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setNotification({ message: "Reconhecimento de voz não suportado pelo seu navegador.", type: "error" });
@@ -4030,38 +4062,47 @@ const App = () => {
     recognition.lang = 'pt-BR';
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
-    setMicConnectingTaskId(taskId);
+    const clearVoiceState = () => {
+      setListeningTaskId(value => value === rowId ? null : value);
+      setMicConnectingTaskId(value => value === rowId ? null : value);
+    };
+    const reportVoiceError = () => {
+      clearVoiceState();
+      playBeep(320, 0.22);
+      setNotification({ message: 'Falha ao gravar.', type: 'error' });
+    };
+    setMicConnectingTaskId(rowId);
     setNotification({ message: '🎙️ Aguardando microfone... Fale APÓS o sinal e o aviso de ativo.', type: 'warning' });
-    recognition.start();
-    
+
     recognition.onstart = () => {
       setMicConnectingTaskId(null);
-      setListeningTaskId(taskId);
+      setListeningTaskId(rowId);
       playBeep(600, 0.15);
       setNotification({ message: '🟢 Microfone ATIVO! Pode falar agora.', type: 'success' });
     };
 
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      const existingText = planning.find(t => t.id === taskId)?.observations || '';
-      const combinedText = existingText ? `${existingText} | ${transcript}` : transcript;
-      handleUpdateTaskField(taskId, 'observations', combinedText);
-      setListeningTaskId(null);
-      setMicConnectingTaskId(null);
-      playBeep(520, 0.12);
-      setNotification({ message: 'Observação ditada com sucesso!', type: 'success' });
+    recognition.onresult = async event => {
+      const transcript = event.results[0][0].transcript.trim();
+      if (transcript && await saveTranscript(transcript)) {
+        playBeep(520, 0.12);
+        setNotification({ message: 'Observação ditada com sucesso!', type: 'success' });
+      }
+      clearVoiceState();
     };
-    recognition.onerror = () => {
-      setListeningTaskId(null);
-      setMicConnectingTaskId(null);
-      playBeep(320, 0.22);
-      setNotification({ message: 'Falha ao gravar.', type: 'error' });
-    };
-    recognition.onspeechend = () => {
-      recognition.stop();
-      setListeningTaskId(null);
-      setMicConnectingTaskId(null);
-    };
+    recognition.onerror = reportVoiceError;
+    recognition.onspeechend = () => recognition.stop();
+    recognition.onend = clearVoiceState;
+    try { recognition.start(); } catch { reportVoiceError(); }
+  };
+
+  const handleVoiceInput = (taskId: string) => {
+    const currentTask = planning.find(t => t.id === taskId);
+    if (!currentTask || isTaskLocked(currentTask)) return;
+    startObservationDictation(taskId, transcript => {
+      const existingText = currentTask.observations || '';
+      handleUpdateTaskField(taskId, 'observations', existingText ? `${existingText} | ${transcript}` : transcript);
+      return true;
+    });
   };
 
   const handleServiceComplementVoiceInput = (taskId) => {
@@ -5921,7 +5962,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
 
   const renderPlanningTeam = (team: string, selector?: React.ReactNode) => (
     <div className="relative w-full min-h-[32px] flex items-center justify-center bg-slate-100 border border-slate-200 rounded-lg py-1 px-1.5 hover:bg-slate-200 transition-colors">
-      <div className="text-[10px] font-black uppercase text-slate-800 leading-tight whitespace-normal break-words text-center pr-3">{team}</div>
+      <div className="text-[10px] font-black uppercase text-slate-800 leading-tight whitespace-normal break-words text-center pr-3 line-clamp-2" title={team}>{team}</div>
       {selector && (
         <>
           <div className="absolute right-1 text-[8px] text-slate-500 pointer-events-none">▼</div>
@@ -5977,13 +6018,41 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
 
   const renderWeightedPercent = (label: string, summary: ReturnType<typeof summarizeServicePercent>) => (
     <output aria-label={`${label} ponderado do pacote`}
-      className={summary.uniform !== null && [25, 50, 75, 100].includes(summary.uniform) ? 'sr-only' : 'text-[10px] font-bold tabular-nums text-slate-700'}>
+      className={summary.uniform !== null && [25, 50, 75, 100].includes(summary.uniform) ? 'sr-only' : `${planningRowSublineClass} font-bold tabular-nums text-slate-700`}>
       {formatPercentBR(summary.percent)}
     </output>
   );
 
+  const renderObservationMic = (rowId: string, label: string, onClick: React.MouseEventHandler<HTMLButtonElement>, keepFocus = false) => {
+    const listening = listeningTaskId === rowId;
+    const connecting = micConnectingTaskId === rowId;
+    const color = listening ? 'bg-red-600 text-white animate-pulse'
+      : connecting ? 'bg-amber-500 text-white animate-pulse' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100';
+    return (
+      <button type="button" aria-label={label} title={listening ? 'Microfone ativo' : connecting ? 'Inicializando microfone...' : label}
+        onMouseDown={keepFocus ? event => event.preventDefault() : undefined} onClick={onClick}
+        className={`flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-sm transition active:scale-95 ${color}`}>
+        🎙️
+      </button>
+    );
+  };
+
+  const updateTaskSelection = (taskIds: string[], checked: boolean) => {
+    setSelectedTaskIds(previous => {
+      const updated = new Set(previous);
+      for (const id of taskIds) {
+        if (checked) updated.add(id);
+        else updated.delete(id);
+      }
+      return [...updated];
+    });
+  };
+
   const renderPlanningPackage = (parent: PlanningPackage, tasks: typeof weeklyTasks, expanded: boolean) => {
     const packageTasks = weeklyTasksByPackage.get(parent.id) || tasks;
+    const taskIds = packageTasks.map(task => task.id);
+    const selectedCount = taskIds.filter(id => selectedTaskIds.includes(id)).length;
+    const rowId = `package:${urlUserId || selectedProjectId}:${currentWeekId}:${parent.id}`;
     const { planned, completed, progressToRecord } = summarizePackage(packageTasks, isTaskLocked);
     const getCost = task => getItemCost(task.itemId);
     const target = summarizeServicePercent(packageTasks, task => task.plannedThisWeek ?? 100, getCost);
@@ -6000,6 +6069,14 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
       if (saved && !value.trim()) setEditingPackageComplementId(current => current === parent.id ? null : current);
       return saved;
     };
+    const saveStaffing = async (value: string) => {
+      const staffing = value === '' ? null : Number(value);
+      if (staffing !== null && (!Number.isSafeInteger(staffing) || staffing < 0)) {
+        setNotification({ message: 'Informe um efetivo inteiro, maior ou igual a zero.', type: 'error' });
+        return false;
+      }
+      return updatePackageDetail(parent.id, 'efetivo', staffing);
+    };
     const uniformValues = (percent: number) => new Map<string, number>(packageTasks.map(task => [task.id, percent]));
     const showAddServices = expanded && (!hasFinalizedTasks || isWeekBeingEdited) && packagesWithAvailableServices.has(parent.id);
     const teamsInPackage = new Set(packageTasks.map(task => task.responsible).filter(Boolean));
@@ -6007,8 +6084,9 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
     const workDays = unionWorkDays(packageTasks.map(task => normalizeDailyWork(task.dailyWork, task.dailyWorkExplicit)));
     const pending = completed < planned;
     const filterHint = fullPackageVisible ? undefined : 'Limpe os filtros para editar o pacote inteiro';
+    const planSummary = planned > 0 ? `${completed} de ${planned} com meta atingida` : 'Sem meta na semana';
     return (
-      <tr key={`package:${urlUserId || selectedProjectId}:${currentWeekId}:${parent.id}`} className={planningRowStyle(packageTasks.every(isTaskLocked), pending)}>
+      <tr key={rowId} className={planningRowStyle(packageTasks.every(isTaskLocked), pending)}>
         <td className={planningCells.activity}>
           <div className="flex items-start space-x-1.5">
             <button type="button" aria-expanded={expanded} aria-label={`Serviços de ${parent.name}, ${parent.floor}`} title={expanded ? 'Recolher serviços' : 'Abrir serviços'}
@@ -6031,9 +6109,9 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
             )}
             {renderPlanningSuccessorAction(`package:${parent.id}`, tasks.map(task => task.id))}
           </div>
-          {(details?.serviceComplement || (editingComplement && canEditDetails)) && (
-            <div className="text-[11px] font-black text-slate-800 uppercase tracking-tight leading-tight mt-1.5 flex items-center gap-1">
-              <span aria-hidden="true" className="text-indigo-550 font-black">↳</span>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1">
+            <div className={planningActivityFloorClass} title={parent.floor}>{parent.floor}</div>
+            {(details?.serviceComplement || (editingComplement && canEditDetails)) && <>
               <PackageTextField label="Complemento da tarefa-mãe" placeholder="Complemento..." className={planningComplementInputClass}
                 value={details?.serviceComplement || ''} disabled={!canEditDetails} autoFocus={editingComplement} onCommit={saveComplement} />
               {canEditDetails && details?.serviceComplement && (
@@ -6041,12 +6119,14 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                   title="Limpar complemento" aria-label="Limpar complemento da tarefa-mãe"
                   className="text-slate-400 hover:text-red-500 font-bold text-xs cursor-pointer ml-0.5">&times;</button>
               )}
-            </div>
-          )}
-          <div className={planningActivityFloorClass}>{parent.floor}</div>
+            </>}
+          </div>
         </td>
         <td className={planningCells.team}>{renderPlanningTeam(teamSummary)}</td>
-        <td className={planningCells.staffing} />
+        <td className={planningCells.staffing}>
+          <PackageTextField type="number" label="Efetivo da tarefa-mãe" value={String(details?.efetivo ?? '')}
+            className={planningStaffingInputClass} disabled={!canEditDetails} onCommit={saveStaffing} />
+        </td>
         <td className={planningCells.target} title={filterHint}>
           <div className="flex flex-col items-center gap-1" role="group" aria-label="Meta do pacote">
             {renderTargetButtons(target.uniform, previous.percent, !packageIsEditable, percent => recordWeeklyTargets(uniformValues(percent)), true)}
@@ -6054,8 +6134,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
           </div>
         </td>
         <td className={planningCells.days} title={filterHint || 'Dias previstos nos serviços do pacote'}>
-          <DaysSelector dailyWork={workDays} explicit disabled={!packageIsEditable}
-            onChange={days => handleDailyWorkChange(packageTasks.map(task => task.id), days)} />
+          <DaysSelector dailyWork={workDays} explicit disabled={!packageIsEditable} onChange={days => handleDailyWorkChange(taskIds, days)} />
         </td>
         <td className={planningCells.progress} title={filterHint}>
           <div className="flex flex-col items-center gap-1" role="group" aria-label="Realizado do pacote">
@@ -6063,32 +6142,39 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
             {renderWeightedPercent('Realizado', actual)}
           </div>
         </td>
-        <td className={planningCells.delay}>
-          <div className="space-y-1">
+        <td className={planningCells.delay} title={planSummary}>
+          {pending ? (
             <DelayReasonSelect options={delayReasons} label="Motivo de atraso da tarefa-mãe" value={details?.delayReason || ''} disabled={!canEditDetails}
               onChange={value => void updatePackageDetail(parent.id, 'delayReason', value)}
-              className={pending || details?.delayReason ? planningPendingReasonClass : 'min-h-[32px] bg-slate-50 border border-slate-200 rounded-lg py-1 px-1.5 hover:bg-slate-100 text-[9px] font-black uppercase text-slate-700 leading-tight'} />
-            <span className={`text-[10px] font-bold ${pending ? 'text-red-800' : planned ? 'text-emerald-600' : 'text-slate-600'}`}>
-              {planned > 0 ? `${completed} de ${planned} com meta atingida` : 'Sem meta na semana'}
-            </span>
-          </div>
+              className={planningPendingReasonClass} />
+          ) : <span className="text-[10px] font-bold text-emerald-600">✓ Conforme</span>}
         </td>
         <td className={planningCells.notes}>
-          <div className="flex items-start gap-1.5">
+          <div className="flex items-center gap-1.5">
             <PackageTextField textarea label="Observações da tarefa-mãe" placeholder="Notas..." className={planningNotesInputClass}
               value={details?.observations || ''} disabled={!canEditDetails} onCommit={value => updatePackageDetail(parent.id, 'observations', value)} />
+            {canEditDetails && renderObservationMic(rowId, 'Ditar observações da tarefa-mãe', event => {
+              const existing = event.currentTarget.parentElement?.querySelector('textarea')?.value.trim() || '';
+              startObservationDictation(rowId, transcript => updatePackageDetail(parent.id, 'observations', existing ? `${existing} | ${transcript}` : transcript));
+            })}
           </div>
         </td>
         <td className={planningCells.actions}>
-          {fullPackageVisible && progressToRecord.size > 0 && (
-            <button type="button" disabled={isFinalizingWeek || rowActionSaving} onClick={() => recordWeeklyProgress(progressToRecord)}
-              title="Marcar meta cumprida" aria-label="Marcar meta cumprida"
-              className="mx-auto grid size-6 cursor-pointer place-items-center rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:opacity-50">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
-                <path d="m5 12 4 4L19 6" />
-              </svg>
-            </button>
-          )}
+          <div className="flex items-center justify-center gap-1.5">
+            {fullPackageVisible && progressToRecord.size > 0 && (
+              <button type="button" disabled={isFinalizingWeek || rowActionSaving} onClick={() => recordWeeklyProgress(progressToRecord)}
+                title="Marcar meta cumprida" aria-label="Marcar meta cumprida"
+                className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:opacity-50">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                  <path d="m5 12 4 4L19 6" />
+                </svg>
+              </button>
+            )}
+            <input type="checkbox" title={filterHint || 'Selecionar tarefa-mãe para exclusão'} aria-label="Selecionar tarefa-mãe para exclusão"
+              className={planningSelectionInputClass} disabled={!packageIsEditable} checked={selectedCount === taskIds.length}
+              ref={element => { if (element) element.indeterminate = selectedCount > 0 && selectedCount < taskIds.length; }}
+              onChange={event => updateTaskSelection(taskIds, event.target.checked)} />
+          </div>
         </td>
       </tr>
     );
@@ -6402,9 +6488,9 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                           </form>
                         </PlanningRowPopover>
                       )}
-                      {(t.serviceComplement || editingComplementTaskId === t.id) && (
-                        <div className="text-[11px] font-black text-slate-800 uppercase tracking-tight leading-tight mt-1.5 flex items-center gap-1">
-                          <span className="text-indigo-550 font-black">↳</span>
+                      <div className="mt-0.5 flex min-w-0 items-center gap-1">
+                        {!row.nested && <div className={planningActivityFloorClass} title={t.floor}>{t.floor}</div>}
+                        {(t.serviceComplement || editingComplementTaskId === t.id) && <>
                           <input
                             type="text"
                             disabled={isTaskLocked(t)}
@@ -6460,9 +6546,8 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                               &times;
                             </button>
                           )}
-                        </div>
-                      )}
-                      {!row.nested && <div className={planningActivityFloorClass}>{t.floor}</div>}
+                        </>}
+                      </div>
                     </td>
                     <td className={planningCells.team}>
                       {renderPlanningTeam(t.responsible || '-- ESCOLHA --', (
@@ -6482,7 +6567,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                         type="number"
                         min="0"
                         disabled={isTaskLocked(t)}
-                        className="w-9 p-1 bg-slate-100 border border-slate-200 rounded text-[10px] font-bold text-center focus:bg-white focus:border-indigo-500 outline-none"
+                        className={planningStaffingInputClass}
                         value={t.efetivo === undefined || t.efetivo === null ? '' : t.efetivo}
                         onChange={e => {
                           const val = e.target.value === '' ? null : parseInt(e.target.value, 10);
@@ -6500,9 +6585,9 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                       <div className="flex flex-col items-center gap-1">
                         {renderProgressButtons(roundDown25(progressDisplayVal), progressDisplayVal, currentPlan, roundDown25(t.preFilledProgress), isTaskLocked(t), value => handleWeeklyProgressChange(t.id, value))}
                         {t.preFilledProgress !== undefined && (
-                          <div className="text-[8px] font-black text-purple-700 uppercase tracking-tight bg-purple-100/70 border border-purple-200 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 mt-0.5" title={`Sugestão da equipe enviada em ${t.preFilledAt || ''}`}>
-                            <span>📲 Sugerido: {t.preFilledProgress}%</span>
-                          </div>
+                          <span className={`${planningRowSublineClass} font-bold text-purple-700`} title={`Sugestão da equipe enviada em ${t.preFilledAt || ''}`}>
+                            📲 Sugerido: {t.preFilledProgress}%
+                          </span>
                         )}
                       </div>
                     </td>
@@ -6514,7 +6599,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                             onChange={value => handleUpdateTaskField(t.id, 'delayReason', value)}
                             className={planningPendingReasonClass} />
                           {t.preFilledDelayReason && (
-                            <div className="text-[8px] text-purple-600 font-bold italic leading-tight text-left pl-1">
+                            <div className={`${planningRowSublineClass} font-bold text-purple-700`} title={t.preFilledDelayReason}>
                               📲 Sugerido: "{t.preFilledDelayReason}"
                             </div>
                           )}
@@ -6525,7 +6610,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                     </td>
                     <td className={planningCells.notes}>
                       <div className="space-y-1">
-                        <div className="flex items-start space-x-1.5">
+                        <div className="flex items-center gap-1.5">
                           <textarea
                             disabled={isTaskLocked(t)}
                             className={planningNotesInputClass}
@@ -6537,32 +6622,10 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                             }}
                             onBlur={() => saveToDB(floors, allFloorsData, history, weights, planning, cronogramaInicial, teams, delayReasons, ppcHistory, matrices)}
                           />
-                          {!isTaskLocked(t) && (
-                            <button
-                              disabled={isTaskLocked(t)}
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => handleVoiceInput(t.id)}
-                              className={`p-2 rounded-full transition active:scale-95 text-sm shrink-0 cursor-pointer ${
-                                listeningTaskId === t.id 
-                                  ? 'bg-red-600 text-white animate-pulse' 
-                                  : micConnectingTaskId === t.id
-                                  ? 'bg-amber-500 text-white animate-pulse'
-                                  : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                              } disabled:opacity-40`}
-                              title={
-                                listeningTaskId === t.id 
-                                  ? "Microfone ativo (Pode falar)" 
-                                  : micConnectingTaskId === t.id
-                                  ? "Inicializando microfone..."
-                                  : "Ditar Observação"
-                              }
-                            >
-                              🎙️
-                            </button>
-                          )}
+                          {!isTaskLocked(t) && renderObservationMic(t.id, 'Ditar Observação', () => handleVoiceInput(t.id), true)}
                         </div>
                         {t.preFilledObservations && (
-                          <div className="text-[8px] text-purple-600 font-bold italic leading-tight pl-2 text-left">
+                          <div className={`${planningRowSublineClass} font-bold text-purple-700`} title={t.preFilledObservations}>
                             📲 Sugerido: "{t.preFilledObservations}"
                           </div>
                         )}
@@ -6584,14 +6647,8 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                           type="checkbox"
                           disabled={isTaskLocked(t)}
                           checked={selectedTaskIds.includes(t.id)}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedTaskIds(prev => [...prev, t.id]);
-                            } else {
-                              setSelectedTaskIds(prev => prev.filter(id => id !== t.id));
-                            }
-                          }}
-                          className="w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                          onChange={event => updateTaskSelection([t.id], event.target.checked)}
+                          className={planningSelectionInputClass}
                           title="Selecionar para exclusão"
                         />
                       </div>

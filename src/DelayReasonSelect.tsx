@@ -66,7 +66,7 @@ export default function DelayReasonSelect({ options, value, onChange, disabled =
   }, [activeIndex, listId, open]);
 
   return <>
-    <button ref={triggerRef} type="button" disabled={disabled} aria-label={label} aria-haspopup="listbox"
+    <button ref={triggerRef} type="button" disabled={disabled} aria-label={label} aria-haspopup="listbox" title={value || undefined}
       aria-expanded={open} aria-controls={open ? listId : undefined} onClick={toggle}
       className={`w-full flex items-center justify-between gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60 ${className}`}>
       <span className="min-w-0 break-words">{value || placeholder}</span><span aria-hidden="true" className="shrink-0 text-[9px]">▼</span>
