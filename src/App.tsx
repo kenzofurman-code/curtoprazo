@@ -6149,7 +6149,6 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
           <div className="flex flex-col items-center gap-1" role="group" aria-label="Realizado do pacote">
             {renderProgressButtons(packageProgressStep(actual.percent), actual.percent, target.percent, 0,
               !packageIsEditable, percent => recordWeeklyProgress(uniformValues(percent)), !pending)}
-            {renderWeightedPercent('Realizado', actual)}
           </div>
         </td>
         <td className={planningCells.delay} title={planSummary}>
