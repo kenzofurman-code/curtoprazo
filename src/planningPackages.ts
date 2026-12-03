@@ -54,6 +54,11 @@ export function unionWorkDays(schedules: readonly number[][]) {
   return [0, 1, 2, 3, 4].map(day => Number(schedules.some(schedule => schedule[day] === 1)));
 }
 
+export function packageProgressStep(percent: number) {
+  if (!Number.isFinite(percent)) return 0;
+  return Math.floor(Math.max(0, Math.min(100, percent)) / 25) * 25;
+}
+
 export function summarizeServicePercent<T>(services: readonly T[], valueFor: (service: T) => number, costFor: (service: T) => number) {
   let total = 0;
   let costTotal = 0;
@@ -72,7 +77,7 @@ export function summarizeServicePercent<T>(services: readonly T[], valueFor: (se
     else if (value !== uniform) uniform = null;
   });
   return {
-    percent: costTotal > 0 ? weightedTotal / costTotal : services.length ? total / services.length : 0,
+    percent: uniform ?? (costTotal > 0 ? weightedTotal / costTotal : services.length ? total / services.length : 0),
     uniform
   };
 }

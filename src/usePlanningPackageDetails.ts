@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import type { Firestore } from 'firebase/firestore';
 
 export type PackageDetails = {
@@ -7,6 +7,11 @@ export type PackageDetails = {
   delayReason?: string;
   observations?: string;
   efetivo?: number | null;
+};
+
+export type WeekPackageDetailsPatch = {
+  weekId: string;
+  packages: Record<string, PackageDetails | null>;
 };
 
 export const planningPackageDetailsDocumentId = (projectId: string, weekId: string) => `${projectId}_planning_packages_${weekId}`;
@@ -33,11 +38,5 @@ export function usePlanningPackageDetails(db: Firestore | null, collection: stri
 
   const current = ref && snapshot?.path === ref.path ? snapshot : null;
   const ready = !!current && !current.error;
-  const save = async <Field extends keyof PackageDetails>(packageId: string, field: Field, value: PackageDetails[Field]) => {
-    if (!ref || !ready) return false;
-    await setDoc(ref, { [packageId]: { [field]: value } }, { merge: true });
-    return true;
-  };
-
-  return { details: current?.details, ready, error: current?.error, save };
+  return { details: current?.details, ready, error: current?.error };
 }

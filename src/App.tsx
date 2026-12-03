@@ -19,10 +19,10 @@ import { finalizePlanningWeek, reopenPlanningWeek, ClosedNextWeekError } from '.
 import { indexPlanningDependencies } from './planningSuccessors';
 import PlanningRowPopover from './PlanningRowPopover';
 import { DrawerPackage, PackageChevron, PackageTextField } from './PlanningPackageControls';
-import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent, unionWorkDays } from './planningPackages';
+import { groupPlanningItems, indexPlanningPackages, packageProgressStep, summarizePackage, summarizeServicePercent, unionWorkDays } from './planningPackages';
 import type { PlanningPackage } from './planningPackages';
 import { planningPackageDetailsDocumentId, usePlanningPackageDetails } from './usePlanningPackageDetails';
-import type { PackageDetails } from './usePlanningPackageDetails';
+import type { PackageDetails, WeekPackageDetailsPatch } from './usePlanningPackageDetails';
 
 declare global {
   interface Window {
@@ -2260,7 +2260,7 @@ const App = () => {
       bDiffs,
       bImportVersions,
       bImportSnapshot,
-      packageDetailsRemoval
+      packageDetailsPatch
     } = args;
 
     const resolvedTargetId = targetUserId || urlUserId || selectedProjectId || 'projeto_principal';
@@ -2338,9 +2338,9 @@ const App = () => {
         payload.chunks.forEach(part => batch.set(doc(ref.parent, part.id), { payload: part.payload }));
         batch.set(ref, { [field]: payload.value, payloadRevision });
       });
-      if (packageDetailsRemoval?.packageIds.length) {
-        const detailsRef = doc(docRef.parent, planningPackageDetailsDocumentId(resolvedTargetId, packageDetailsRemoval.weekId));
-        batch.set(detailsRef, Object.fromEntries(packageDetailsRemoval.packageIds.map(id => [id, null])), { merge: true });
+      if (packageDetailsPatch && Object.keys(packageDetailsPatch.packages).length) {
+        const detailsRef = doc(docRef.parent, planningPackageDetailsDocumentId(resolvedTargetId, packageDetailsPatch.weekId));
+        batch.set(detailsRef, packageDetailsPatch.packages, { merge: true });
       }
       await batch.commit();
 
@@ -2376,7 +2376,7 @@ const App = () => {
     bDiffs = budgetDiffsRef.current,
     bImportVersions = budgetImportVersionsRef.current,
     bImportSnapshot: ImportSnapshot | null = budgetImportSnapshotRef.current,
-    packageDetailsRemoval?: { weekId: string; packageIds: string[] }
+    packageDetailsPatch?: WeekPackageDetailsPatch
   ) => {
     const resolvedTargetId = targetUserId || urlUserId || selectedProjectId || 'projeto_principal';
     if (!db || !resolvedTargetId) return;
@@ -2400,7 +2400,7 @@ const App = () => {
       bDiffs,
       bImportVersions,
       bImportSnapshot,
-      packageDetailsRemoval
+      packageDetailsPatch
     };
 
     if (forceImmediate) {
@@ -3609,8 +3609,10 @@ const App = () => {
     dailyWork: [1, 1, 1, 1, 1], observations: '', delayReason: '', finalized: false
   });
 
-  const savePlanningRowAction = async (updatedPlanning, data, successMessage: string, closeAfterSave = false) => {
-    if (finalizingWeekRef.current || !isProjectHydrated) return;
+  const savePlanningRowAction = async (updatedPlanning, data, { successMessage, closeAfterSave, packageDetailsPatch }: {
+    successMessage?: string; closeAfterSave?: boolean; packageDetailsPatch?: WeekPackageDetailsPatch;
+  }) => {
+    if (finalizingWeekRef.current || !isProjectHydrated) return false;
     const context = weekClosureContextRef.current;
     const panel = closeAfterSave ? document.getElementById('planning-row-action') : null;
     const hadPendingProjectSave = pendingSaveArgsRef.current?.targetUserId === (urlUserId || selectedProjectId);
@@ -3618,17 +3620,21 @@ const App = () => {
     setRowActionSaving(true);
     try {
       await saveToDB(floors, data, history, weights, updatedPlanning, cronogramaInicial, teams, delayReasons,
-        ppcHistory, matrices, teamPhones, undefined, projectCity, weatherApiKey, weatherCache, true);
-      if (weekClosureContextRef.current !== context) return;
-      setPlanning(updatedPlanning);
-      setAllFloorsData(data);
-      if (panel?.matches(':popover-open')) panel.hidePopover();
-      setNotification({ message: successMessage, type: 'success' });
+        ppcHistory, matrices, teamPhones, undefined, projectCity, weatherApiKey, weatherCache, true,
+        undefined, undefined, undefined, packageDetailsPatch);
+      if (weekClosureContextRef.current === context) {
+        setPlanning(updatedPlanning);
+        setAllFloorsData(data);
+        if (panel?.matches(':popover-open')) panel.hidePopover();
+        if (successMessage) setNotification({ message: successMessage, type: 'success' });
+      }
+      return true;
     } catch (error) {
-      if (weekClosureContextRef.current !== context) return;
+      if (weekClosureContextRef.current !== context) return false;
       console.error('Erro ao salvar atividade do planejamento:', error);
       setNotification({ message: 'Não foi possível salvar a atividade. Tente novamente.', type: 'error' });
       if (hadPendingProjectSave && !pendingSaveArgsRef.current) void saveToDB();
+      return false;
     } finally {
       finalizingWeekRef.current = false;
       setRowActionSaving(false);
@@ -3641,7 +3647,7 @@ const App = () => {
     if (!activity) return;
     const task = createScheduledTask({ ...activity, progress: getActivityProgressFromFloors(activity, allFloorsData) }, nextPlanningWeekId);
     const { recalculatedPlanning, updatedFloorsData } = syncPlanningAndPhysical([...planning, task], allFloorsData, cronogramaInicial);
-    void savePlanningRowAction(recalculatedPlanning, updatedFloorsData, 'Atividade incluída na próxima semana.');
+    void savePlanningRowAction(recalculatedPlanning, updatedFloorsData, { successMessage: 'Atividade incluída na próxima semana.' });
   };
 
   const handleEditManualActivity = (event: React.FormEvent<HTMLFormElement>, taskId: string) => {
@@ -3663,7 +3669,7 @@ const App = () => {
     const updatedPlanning = planning.map(row => row.id === taskId ? {
       ...row, activityName, floor, lastUpdatedBy: plannerUsername || 'Sistema'
     } : row);
-    void savePlanningRowAction(updatedPlanning, allFloorsData, 'Atividade extra atualizada.', true);
+    void savePlanningRowAction(updatedPlanning, allFloorsData, { successMessage: 'Atividade extra atualizada.', closeAfterSave: true });
   };
 
   const openPlanningDrawer = (parent: PlanningPackage | null = null) => {
@@ -3785,16 +3791,17 @@ const App = () => {
 
   const updatePackageDetail = async <Field extends keyof PackageDetails>(packageId: string, field: Field, value: PackageDetails[Field]) => {
     const currentTasks = weeklyTasksByPackageRef.current.get(packageId);
-    if (weekClosureContextRef.current !== packageDetailsContext || finalizingWeekRef.current || !currentTasks?.every(task => !isTaskLocked(task))) return false;
-    const previous = packageDetails.details?.[packageId]?.[field] ?? (field === 'efetivo' ? null : '');
-    if (previous === value) return true;
-    try {
-      return await packageDetails.save(packageId, field, value);
-    } catch (error) {
-      console.error('Erro ao salvar detalhes da tarefa-mãe:', error);
-      setNotification({ message: 'Não foi possível salvar os detalhes da tarefa-mãe. Tente novamente.', type: 'error' });
-      return false;
-    }
+    if (weekClosureContextRef.current !== packageDetailsContext || finalizingWeekRef.current || !packageDetails.ready || !currentTasks?.every(task => !isTaskLocked(task))) return false;
+    const defaultValue = field === 'efetivo' ? null : '';
+    const previous = packageDetails.details?.[packageId]?.[field] ?? defaultValue;
+    const taskIds = new Set(currentTasks.filter(task => (task[field] ?? defaultValue) !== value).map(task => task.id));
+    if (previous === value && taskIds.size === 0) return true;
+    const updatedPlanning = planning.map(task => taskIds.has(task.id)
+      ? { ...task, [field]: value, lastUpdatedBy: plannerUsername || 'Sistema' }
+      : task);
+    return savePlanningRowAction(updatedPlanning, allFloorsData, {
+      packageDetailsPatch: { weekId: currentWeekId, packages: { [packageId]: { [field]: value } } }
+    });
   };
 
   const recordWeeklyTargets = (targetsByTaskId: ReadonlyMap<string, number>) => {
@@ -4031,7 +4038,7 @@ const App = () => {
         try {
           await saveToDB(floors, updatedFloorsData, history, weights, recalculatedPlanning, cronogramaInicial, teams, delayReasons, ppcHistory,
             matrices, teamPhones, undefined, projectCity, weatherApiKey, weatherCache, true, updatedBudgetDiffs, undefined, undefined,
-            { weekId: currentWeekId, packageIds });
+            { weekId: currentWeekId, packages: Object.fromEntries(packageIds.map(id => [id, null])) });
           if (weekClosureContextRef.current !== context) return;
           setPlanning(recalculatedPlanning);
           setAllFloorsData(updatedFloorsData);
@@ -5995,18 +6002,19 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
     );
   };
 
-  const renderProgressButtons = (activeStep: number | null, progress: number, target: number, prefilledStep: number, disabled: boolean, onChange: (value: number) => void, packageAction = false) => (
+  const renderProgressButtons = (activeStep: number | null, progress: number, target: number, prefilledStep: number, disabled: boolean, onChange: (value: number) => void, packageTargetMet?: boolean) => (
     <div className="flex gap-1 justify-center">
       {[25, 50, 75, 100].map(val => {
         const isActive = activeStep === val;
         const isPrefilled = prefilledStep === val;
-        const activeColor = val >= target ? 'bg-blue-600 ring-blue-300' : 'bg-red-600 ring-red-300';
+        const goalMet = packageTargetMet ?? (val >= target);
+        const activeColor = goalMet ? 'bg-blue-600 ring-blue-300' : 'bg-red-600 ring-red-300';
         const color = isActive ? `${activeColor} text-white scale-110 shadow-md ring-2`
           : isPrefilled ? 'ring-2 ring-dashed ring-purple-500 text-purple-700 bg-purple-50'
           : 'bg-slate-100 text-slate-500 hover:bg-slate-200';
         return (
           <button key={val} type="button" disabled={disabled} onClick={() => onChange(val)} aria-pressed={isActive}
-            aria-label={packageAction ? `Realizado de ${val}% para todos os serviços` : undefined}
+            aria-label={packageTargetMet !== undefined ? `Realizado de ${val}% para todos os serviços` : undefined}
             title={isActive ? `${formatPercentBR(progress)} realizado acumulado` : `Registrar ${val}% realizado`}
             className={`${planningPercentButtonClass} ${color}`}>
             {val}%
@@ -6111,9 +6119,10 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1">
             <div className={planningActivityFloorClass} title={parent.floor}>{parent.floor}</div>
-            {(details?.serviceComplement || (editingComplement && canEditDetails)) && <>
+            {(details?.serviceComplement || editingComplement) && <>
               <PackageTextField label="Complemento da tarefa-mãe" placeholder="Complemento..." className={planningComplementInputClass}
-                value={details?.serviceComplement || ''} disabled={!canEditDetails} autoFocus={editingComplement} onCommit={saveComplement} />
+                value={details?.serviceComplement || ''} disabled={!canEditDetails} autoFocus={editingComplement} onCommit={saveComplement}
+                onUnchangedBlur={() => { if (!details?.serviceComplement) setEditingPackageComplementId(null); }} />
               {canEditDetails && details?.serviceComplement && (
                 <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => void saveComplement('')}
                   title="Limpar complemento" aria-label="Limpar complemento da tarefa-mãe"
@@ -6138,7 +6147,8 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
         </td>
         <td className={planningCells.progress} title={filterHint}>
           <div className="flex flex-col items-center gap-1" role="group" aria-label="Realizado do pacote">
-            {renderProgressButtons(actual.uniform, actual.percent, target.percent, 0, !packageIsEditable, percent => recordWeeklyProgress(uniformValues(percent)), true)}
+            {renderProgressButtons(packageProgressStep(actual.percent), actual.percent, target.percent, 0,
+              !packageIsEditable, percent => recordWeeklyProgress(uniformValues(percent)), !pending)}
             {renderWeightedPercent('Realizado', actual)}
           </div>
         </td>
@@ -6151,12 +6161,12 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
         </td>
         <td className={planningCells.notes}>
           <div className="flex items-center gap-1.5">
-            <PackageTextField textarea label="Observações da tarefa-mãe" placeholder="Notas..." className={planningNotesInputClass}
+            <PackageTextField key={details?.observations || ''} textarea label="Observações da tarefa-mãe" placeholder="Notas..." className={planningNotesInputClass}
               value={details?.observations || ''} disabled={!canEditDetails} onCommit={value => updatePackageDetail(parent.id, 'observations', value)} />
             {canEditDetails && renderObservationMic(rowId, 'Ditar observações da tarefa-mãe', event => {
               const existing = event.currentTarget.parentElement?.querySelector('textarea')?.value.trim() || '';
               startObservationDictation(rowId, transcript => updatePackageDetail(parent.id, 'observations', existing ? `${existing} | ${transcript}` : transcript));
-            })}
+            }, true)}
           </div>
         </td>
         <td className={planningCells.actions}>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupPlanningItems, indexPlanningPackages, summarizePackage, summarizeServicePercent, unionWorkDays } from '../src/planningPackages.ts';
+import { groupPlanningItems, indexPlanningPackages, packageProgressStep, summarizePackage, summarizeServicePercent, unionWorkDays } from '../src/planningPackages.ts';
 
 test('agrupa os serviços pelo pacote do cronograma e pelo pavimento', () => {
   const packageRow = (id, floor) => ({ id, floor, macro: 'Revestimento', service: 'Revestimento', isParent: true });
@@ -47,4 +47,12 @@ test('os dias da mãe são a união dos dias marcados nas filhas', () => {
   assert.deepEqual(unionWorkDays([[0, 0, 1, 1, 1], [0, 0, 1, 1, 1]]), [0, 0, 1, 1, 1]);
   assert.deepEqual(unionWorkDays([[1, 0, 0, 0, 0], [0, 0, 0, 0, 1]]), [1, 0, 0, 0, 1]);
   assert.deepEqual(unionWorkDays([[0, 0, 0, 0, 0]]), [0, 0, 0, 0, 0]);
+});
+
+test('a mãe marca o degrau inteiro inferior sem arredondar o valor gravado nas filhas', () => {
+  const services = [{ progress: 75, cost: 70 }, { progress: 25, cost: 30 }];
+  const result = summarizeServicePercent(services, row => row.progress, row => row.cost);
+  assert.equal(result.percent, 60);
+  assert.equal(packageProgressStep(result.percent), 50);
+  assert.deepEqual([0, 24.9, 25, 49.9, 74.9, 75, 99.9, 100].map(packageProgressStep), [0, 0, 25, 25, 50, 75, 75, 100]);
 });

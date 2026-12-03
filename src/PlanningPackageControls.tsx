@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
-export function PackageTextField({ label, value, placeholder, className, disabled, textarea = false, type = 'text', autoFocus = false, onCommit }: {
+export function PackageTextField({ label, value, placeholder, className, disabled, textarea = false, type = 'text', autoFocus = false, onCommit, onUnchangedBlur }: {
   label: string; value: string; placeholder?: string; className: string; disabled: boolean;
-  textarea?: boolean; type?: 'text' | 'number'; autoFocus?: boolean; onCommit: (value: string) => Promise<boolean>;
+  textarea?: boolean; type?: 'text' | 'number'; autoFocus?: boolean; onCommit: (value: string) => Promise<boolean>; onUnchangedBlur?: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const inputProps = {
     'aria-label': label, value: draft ?? value, placeholder, className, disabled, autoFocus,
     onBlur: async (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const edited = event.currentTarget.value;
+      if (draft === null && edited === value) {
+        onUnchangedBlur?.();
+        return;
+      }
       if (await onCommit(edited)) setDraft(current => current === edited ? null : current);
     },
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value)
