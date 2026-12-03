@@ -1,4 +1,6 @@
-import { formatDateBR } from './dates';
+import { formatDateBR } from './dates.ts';
+import { getPpcUnits, summarizePpc } from './planningPpc.ts';
+import type { PpcPackageIndex, PpcTask } from './planningPpc.ts';
 
 export type PpcPeriod = 'last-week' | 'four-weeks' | 'history';
 
@@ -11,8 +13,26 @@ export function getPpcSignal(ppc: number, plannedCount?: number) {
       : { image: 'feliz', label: 'Feliz: PPC acima de 80%' };
 }
 
-export function calculatePpcByTeam(planning: any[], weeks: string[], teams: string[]) {
-  return [...new Set(teams)].map(team => ({ team, weeks: calculatePpcDetail(planning, weeks, [team]).rows }));
+function unitsByWeek(planning: PpcTask[], weeks: string[], packageByService?: PpcPackageIndex) {
+  const tasks = new Map(weeks.map(weekId => [weekId, [] as PpcTask[]]));
+  for (const task of planning) tasks.get(task.weekId)?.push(task);
+  return new Map([...tasks].map(([weekId, weekTasks]) => [weekId, getPpcUnits(weekTasks, packageByService)]));
+}
+
+function createPpcRows(weekUnits: ReturnType<typeof unitsByWeek>, teams: string[]) {
+  const selectedTeams = new Set(teams);
+  return [...weekUnits].map(([weekId, units]) => {
+    const { percent, totalPlannedCount, completedCount } = summarizePpc(units, selectedTeams);
+    const end = new Date(weekId + 'T00:00:00');
+    end.setDate(end.getDate() + 6);
+    return { weekId, startDateStr: formatDateBR(weekId), endDateStr: formatDateBR(end),
+      ppc: Math.round(percent), plannedCount: totalPlannedCount, completedCount };
+  });
+}
+
+export function calculatePpcByTeam(planning: PpcTask[], weeks: string[], teams: string[], packageByService?: PpcPackageIndex) {
+  const weekUnits = unitsByWeek(planning, weeks, packageByService);
+  return [...new Set(teams)].map(team => ({ team, weeks: createPpcRows(weekUnits, [team]) }));
 }
 
 export function teamsWithPlannedActivities(planning: any[], weeks: string[], teams: string[]) {
@@ -37,16 +57,9 @@ export function ppcPeriodWeeks(period: PpcPeriod, now: Date, existingWeeks: stri
   return weeks.length ? weeks : [last];
 }
 
-export function calculatePpcDetail(planning: any[], weeks: string[], teams: string[], selectedWeek = '') {
-  const matchesTeam = (task: any) => !teams.length || teams.includes(task.responsible);
-  const rows = weeks.map(weekId => {
-    const planned = planning.filter(task => task.weekId === weekId && matchesTeam(task) && (task.plannedThisWeek ?? 100) > 0);
-    const completed = planned.filter(task => (task.progressThisWeek ?? 0) >= (task.plannedThisWeek ?? 100));
-    const end = new Date(weekId + 'T00:00:00'); end.setDate(end.getDate() + 6);
-    return { weekId, startDateStr: formatDateBR(weekId), endDateStr: formatDateBR(end),
-      ppc: planned.length ? Math.round(completed.length / planned.length * 100) : 0,
-      plannedCount: planned.length, completedCount: completed.length };
-  });
+export function calculatePpcDetail(planning: PpcTask[], weeks: string[], teams: string[], selectedWeek = '', packageByService?: PpcPackageIndex) {
+  const matchesTeam = (task: PpcTask) => !teams.length || teams.includes(task.responsible);
+  const rows = createPpcRows(unitsByWeek(planning, weeks, packageByService), teams);
   const chartRows = selectedWeek ? rows.filter(row => row.weekId === selectedWeek) : rows;
   const activeWeeks = new Set(chartRows.map(row => row.weekId));
   const counts = new Map<string, number>();

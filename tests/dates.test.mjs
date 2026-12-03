@@ -1,15 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import ts from 'typescript';
-
-const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
-}).outputText).toString('base64')}`;
-const datesUrl = moduleUrl(await readFile(new URL('../src/dates.ts', import.meta.url), 'utf8'));
-const { parseExcelDate, formatDateBR, formatTimestamp, toLocalDateString } = await import(datesUrl);
-const ppcSource = await readFile(new URL('../src/ppcDetail.ts', import.meta.url), 'utf8');
-const { calculatePpcDetail } = await import(moduleUrl(ppcSource.replace("'./dates'", JSON.stringify(datesUrl))));
+import { parseExcelDate, formatDateBR, formatTimestamp, toLocalDateString } from '../src/dates.ts';
+import { calculatePpcDetail } from '../src/ppcDetail.ts';
 
 for (const timezone of ['America/Sao_Paulo', 'UTC', 'Asia/Tokyo']) {
   test(`preserva datas do Excel, ISO e brasileiras em ${timezone}`, () => {

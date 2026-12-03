@@ -1,15 +1,17 @@
 import { useMemo } from 'react';
 import { calculatePpcByTeam, getPpcSignal } from './ppcDetail';
 import { formatDateBR } from './dates';
+import type { PpcPackageIndex } from './planningPpc';
 
 type Props = {
   planning: any[];
   weeks: string[];
   teams: string[];
+  packageByService: PpcPackageIndex;
 };
 
-export default function PpcVisualBoard({ planning, weeks, teams }: Props) {
-  const rows = useMemo(() => calculatePpcByTeam(planning, weeks, teams), [planning, weeks, teams]);
+export default function PpcVisualBoard({ planning, weeks, teams, packageByService }: Props) {
+  const rows = useMemo(() => calculatePpcByTeam(planning, weeks, teams, packageByService), [planning, weeks, teams, packageByService]);
   return <div className="lg:col-span-12 bg-white p-5 rounded-2xl shadow-md border border-slate-200">
     <div className="border-b border-slate-100 pb-3 mb-4">
       <h3 className="text-sm font-black uppercase text-indigo-900 tracking-wider">Gestão à vista — Atendimento a prazo</h3>

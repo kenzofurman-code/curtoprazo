@@ -6,15 +6,14 @@ import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ClosedNextWeekError, finalizePlanningWeek, reopenPlanningWeek } from '../src/weekClosure.ts';
+import { getPpcUnits, summarizePpc } from '../src/planningPpc.ts';
 
 function evaluate(code, context, expression = '') {
   return vm.runInNewContext(ts.transpile(code, {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React
   }) + `\n${expression}`, context);
 }
-const closureModule = { exports: {} };
-evaluate(await readFile(new URL('../src/weekClosure.ts', import.meta.url), 'utf8'), closureModule);
-const { finalizePlanningWeek, reopenPlanningWeek, ClosedNextWeekError } = closureModule.exports;
 const source = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function declaration(name) {
@@ -51,6 +50,25 @@ test('fecha todas as atividades e cria saldo de 75% para atividade com 25% reali
   assert.equal(carry.budgetDiffIds.length, 0);
   assert.equal(carry.preFilledProgress, undefined);
   assert.equal(result.ppc, 0);
+});
+
+test('fechamento preserva a contagem por pacote e refinalização usa o apontamento das filhas', () => {
+  const options = { packageByService: new Map([['item-a', { id: 'fachada' }], ['item-b', { id: 'fachada' }]]) };
+  const first = close([task('a', { progressThisWeek: 100, progressEntrySource: 'package' }),
+    task('b', { progressThisWeek: 100, progressEntrySource: 'package' })], options);
+  assert.equal(first.ppcHistory[0].totalPlanned, 1);
+  assert.equal(first.ppcHistory[0].completed, 1);
+  assert.ok(first.planning.every(row => row.ppcPackageId === 'fachada'));
+  assert.deepEqual(summarizePpc(getPpcUnits(first.planning)), { totalPlannedCount: 1, completedCount: 1, percent: 100 });
+
+  const reopened = reopenPlanningWeek({ ...first, weekId, actor: 'Pedro', now: '2026-11-05T12:00:00Z' });
+  const corrected = reopened.planning.map(row => row.id === 'b' ? { ...row, progressThisWeek: 75, progressEntrySource: 'service' } : row);
+  const second = close(corrected, { ...options, ppcHistory: reopened.ppcHistory });
+  assert.equal(second.ppcHistory[0].totalPlanned, 2);
+  assert.equal(second.ppcHistory[0].completed, 1);
+  assert.equal(second.ppcHistory[0].ppc, 50);
+  assert.equal(second.ppcHistory[0].closureHistory[0].totalPlanned, 1);
+  assert.ok(second.planning.every(row => row.ppcPackageId === undefined));
 });
 
 test('refinalizar após adicionar atividade cria o saldo faltante sem duplicar o anterior', () => {
@@ -170,7 +188,7 @@ function handlerContext(save) {
     finalizePlanningWeek, ClosedNextWeekError, crypto: { randomUUID }, finalizingWeekRef: { current: false },
     weekClosureContextRef: { current: 'poty||' + weekId }, isProjectHydrated: true, isWeekFinalized: true, isWeekBeingEdited: true,
     currentWeekStart: new Date(2026, 9, 26), currentWeekId: weekId, planning: [task('a', { finalized: true }), task('nova')],
-    ppcHistory: [], plannerUsername: 'Pedro', allFloorsData: {}, cronogramaInicial: [],
+    ppcHistory: [], plannerUsername: 'Pedro', allFloorsData: {}, cronogramaInicial: [], packageByService: new Map(),
     saveToDB: save, floors: [], history: [{ timestamp: '2026-11-04T12:00:00Z', isCorrection: true }], weights: {}, teams: [], delayReasons: [], matrices: [], teamPhones: {}, projectCity: '', weatherApiKey: '', weatherCache: {},
     setNotification: value => { state.notification = value; }, console: { error: () => {} }
   };

@@ -9,6 +9,7 @@ import DelayReasonSelect from './DelayReasonSelect';
 import { cleanCarriedTask } from './planningCarryOver';
 import TeamMultiSelect from './TeamMultiSelect';
 import { ppcPeriodWeeks, calculatePpcDetail, getPpcSignal, teamsWithPlannedActivities } from './ppcDetail';
+import { getPpcUnits, summarizePpc } from './planningPpc';
 import PpcVisualBoard from './PpcVisualBoard';
 import type { PpcPeriod } from './ppcDetail';
 import { toLocalDateString, getTodayDateString, parseExcelDate, formatDateBR, formatTimestamp } from './dates';
@@ -2467,19 +2468,19 @@ const App = () => {
   const weeklyTasks = useMemo(() => planning.filter(t => t.weekId === currentWeekId), [planning, currentWeekId]);
   const scheduledActivityIds = useMemo(() => new Set(weeklyTasks.map(task => task.itemId)), [weeklyTasks]);
   const packageByService = useMemo(() => (
-    activeTab === 'planning' && isProjectHydrated
+    isProjectHydrated && !isTeamMode
       ? indexPlanningPackages(cronogramaInicial, getBudgetFamilyKey, isParentBudgetItem)
       : new Map<string, PlanningPackage>()
-  ), [activeTab, isProjectHydrated, cronogramaInicial]);
+  ), [isProjectHydrated, isTeamMode, cronogramaInicial]);
   const packagesWithAvailableServices = useMemo(() => {
     const available = new Set<string>();
-    if (!packageByService.size) return available;
+    if (activeTab !== 'planning' || !packageByService.size) return available;
     for (const item of cronogramaInicial) {
       const parent = packageByService.get(item?.id);
       if (parent && !scheduledActivityIds.has(item.id) && getActivityProgressFromFloors(item, allFloorsData) < 100) available.add(parent.id);
     }
     return available;
-  }, [packageByService, scheduledActivityIds, cronogramaInicial, allFloorsData]);
+  }, [activeTab, packageByService, scheduledActivityIds, cronogramaInicial, allFloorsData]);
 
   const previousWeekIdForDrawer = toLocalDateString(addDays(currentWeekStart, -7));
   const drawerCandidateActivities = useMemo(() => {
@@ -2859,11 +2860,12 @@ const App = () => {
   };
 
   const currentWeekPpcStats = useMemo(() => {
-    const plannedTasks = weeklyTasks.filter(t => (t.plannedThisWeek ?? 100) > 0);
-    const completedTasks = plannedTasks.filter(t => (t.progressThisWeek ?? 0) >= (t.plannedThisWeek ?? 100));
-    const percent = plannedTasks.length > 0 ? (completedTasks.length / plannedTasks.length) * 100 : 0;
-    return { percent, completedCount: completedTasks.length, totalPlannedCount: plannedTasks.length };
-  }, [weeklyTasks]);
+    const closed = isWeekFinalized && !isWeekBeingEdited && ppcHistory.find(record => record.weekId === currentWeekId && !record.isReopened);
+    if (closed && Number.isFinite(closed.ppc) && Number.isFinite(closed.totalPlanned) && Number.isFinite(closed.completed)) {
+      return { percent: closed.ppc, completedCount: closed.completed, totalPlannedCount: closed.totalPlanned };
+    }
+    return summarizePpc(getPpcUnits(weeklyTasks, packageByService));
+  }, [weeklyTasks, packageByService, isWeekFinalized, isWeekBeingEdited, ppcHistory, currentWeekId]);
 
   const configItemsToDisplay = useMemo(() => {
     for (const f of floors) {
@@ -3086,8 +3088,8 @@ const App = () => {
   useEffect(() => { setPpcSelectedWeek(''); }, [ppcPeriod, ppcSelectedContractors, selectedProjectId]);
   useEffect(() => { setPpcSelectedContractors([]); }, [selectedProjectId]);
   const formatWeekId = (weekId: string) => formatDateBR(weekId);
-  const ppcDetail = useMemo(() => calculatePpcDetail(planning, availableWeeks, ppcSelectedContractors, ppcSelectedWeek),
-    [planning, availableWeeks, ppcSelectedContractors, ppcSelectedWeek]);
+  const ppcDetail = useMemo(() => calculatePpcDetail(planning, availableWeeks, ppcSelectedContractors, ppcSelectedWeek, packageByService),
+    [planning, availableWeeks, ppcSelectedContractors, ppcSelectedWeek, packageByService]);
   const contractorWeeklyPpcData = ppcDetail.rows;
   const ppcVisibleContractors = useMemo(() => {
     const selected = ppcSelectedContractors.length ? ppcSelectedContractors : uniqueContractors;
@@ -3441,7 +3443,7 @@ const App = () => {
   weeklyTasksByPackageRef.current = weeklyTasksByPackage;
   const packageDetailsContext = weekClosureContextRef.current;
   const packageDetails = usePlanningPackageDetails(db, `artifacts/${appId}/public/data/project_measurements`,
-    weeklyTasksByPackage.size && !isTeamMode ? urlUserId || selectedProjectId : '', currentWeekId);
+    activeTab === 'planning' && weeklyTasksByPackage.size ? urlUserId || selectedProjectId : '', currentWeekId);
   useEffect(() => {
     if (packageDetails.error) setNotification({ message: 'Não foi possível carregar os detalhes das tarefas-mãe.', type: 'error' });
   }, [packageDetails.error]);
@@ -3900,7 +3902,7 @@ const App = () => {
     try {
       const closed = finalizePlanningWeek({
         planning, ppcHistory, weekId: currentWeekId, nextWeekId: toLocalDateString(nextWeekDate),
-        carryOver, actor: plannerUsername || 'Sistema', now: new Date().toISOString(), makeId: () => crypto.randomUUID()
+        carryOver, actor: plannerUsername || 'Sistema', now: new Date().toISOString(), makeId: () => crypto.randomUUID(), packageByService
       });
       const { recalculatedPlanning, updatedFloorsData } = syncPlanningAndPhysical(
         closed.planning, cloneDeep(allFloorsData), cronogramaInicial
@@ -5423,7 +5425,7 @@ rt();
     const weekId = toLocalDateString(currentWeekStart);
     const weekTasks = planning.filter(t => t.weekId === weekId);
     const isFinalized = weekTasks.some(t => t.finalized);
-    const ppcRecord = ppcHistory.find(h => h.weekId === weekId);
+    const ppcRecord = ppcHistory.find(h => h.weekId === weekId && !h.isReopened);
 
     if (weekTasks.length === 0) {
       setAiAnalysis('ℹ️ Nenhuma atividade encontrada para a semana selecionada. Navegue para uma semana com atividades registradas.');
@@ -6237,7 +6239,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
         <div className="space-y-2">
           <span className="px-3 py-1 bg-indigo-800 text-[10px] font-black tracking-wider uppercase rounded-full border border-indigo-700 text-indigo-300">KPI Produtividade</span>
           <h2 className="text-xl font-black">PPC - Percentual de Planos Concluídos</h2>
-          <p className="text-xs text-indigo-200">Percentual de serviços planejados executados integralmente conforme a meta semanal ativa.</p>
+          <p className="text-xs text-indigo-200">Percentual dos compromissos da semana com a meta atingida.</p>
         </div>
         <div className="flex items-center space-x-6">
           <div className="text-center bg-indigo-950/50 p-4 rounded-xl border border-indigo-800">
@@ -6906,7 +6908,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             
             {/* Left Column: Variable-height PPC Table */}
-            {ppcVisualBoard ? <PpcVisualBoard planning={planning} weeks={availableWeeks}
+            {ppcVisualBoard ? <PpcVisualBoard planning={planning} weeks={availableWeeks} packageByService={packageByService}
               teams={ppcVisibleContractors} /> : (
             <div className="lg:col-span-5 bg-white p-5 rounded-2xl shadow-md border border-slate-200">
               <div className="border-b border-slate-100 pb-3 mb-4 flex justify-between items-center">
