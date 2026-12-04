@@ -3082,14 +3082,21 @@ const App = () => {
   }, [teams, planning]);
 
   const ppcReferenceWeek = toLocalDateString(getWeekStartDate(new Date()));
-  const availableWeeks = useMemo(() => ppcPeriodWeeks(ppcPeriod, new Date(ppcReferenceWeek + 'T00:00:00'),
-    [...planning.map(task => task.weekId), ...ppcHistory.map(record => record.weekId || record.weekStart)].filter(Boolean)),
-    [ppcPeriod, ppcReferenceWeek, planning, ppcHistory]);
+  const availableWeeks = useMemo(() => {
+    const currentRecord = ppcHistory.find(record => (record.weekId || record.weekStart) === ppcReferenceWeek);
+    const currentTasks = planning.filter(task => task.weekId === ppcReferenceWeek);
+    const currentWeekFinalized = currentRecord
+      ? !currentRecord.isReopened
+      : currentTasks.length > 0 && currentTasks.every(task => task.finalized);
+    const existingWeeks = [...planning.map(task => task.weekId), ...ppcHistory.map(record => record.weekId || record.weekStart)].filter(Boolean);
+    return ppcPeriodWeeks(ppcPeriod, new Date(ppcReferenceWeek + 'T00:00:00'), existingWeeks, currentWeekFinalized);
+  }, [ppcPeriod, ppcReferenceWeek, planning, ppcHistory]);
+  const ppcWeekInPeriod = availableWeeks.includes(ppcSelectedWeek) ? ppcSelectedWeek : '';
   useEffect(() => { setPpcSelectedWeek(''); }, [ppcPeriod, ppcSelectedContractors, selectedProjectId]);
   useEffect(() => { setPpcSelectedContractors([]); }, [selectedProjectId]);
   const formatWeekId = (weekId: string) => formatDateBR(weekId);
-  const ppcDetail = useMemo(() => calculatePpcDetail(planning, availableWeeks, ppcSelectedContractors, ppcSelectedWeek, packageByService),
-    [planning, availableWeeks, ppcSelectedContractors, ppcSelectedWeek, packageByService]);
+  const ppcDetail = useMemo(() => calculatePpcDetail(planning, availableWeeks, ppcSelectedContractors, ppcWeekInPeriod, packageByService),
+    [planning, availableWeeks, ppcSelectedContractors, ppcWeekInPeriod, packageByService]);
   const contractorWeeklyPpcData = ppcDetail.rows;
   const ppcVisibleContractors = useMemo(() => {
     const selected = ppcSelectedContractors.length ? ppcSelectedContractors : uniqueContractors;
@@ -6893,7 +6900,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                     className={`px-4 py-2.5 rounded-lg text-xs font-bold transition ${ppcPeriod === period ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-indigo-50'}`}>{label}</button>
                 ))}
               </div>
-              <p className="mt-2 text-[10px] text-slate-500 lg:text-right">Semanas anteriores à atual. Sem dados de PPC: 0%.</p>
+              <p className="mt-2 text-[10px] text-slate-500 lg:text-right">A semana atual entra após o fechamento. Semanas sem dados aparecem com 0%.</p>
             </div>
             <div className="lg:shrink-0">
               <span className="block text-[9px] font-black uppercase text-slate-400 mb-1">Visualização</span>
@@ -6932,10 +6939,10 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
                       const farol = row.ppc === null ? null : getPpcSignal(row.ppc);
 
                       return (
-                        <tr key={row.weekId} tabIndex={0} aria-selected={ppcSelectedWeek === row.weekId}
+                        <tr key={row.weekId} tabIndex={0} aria-selected={ppcWeekInPeriod === row.weekId}
                           onClick={() => setPpcSelectedWeek(previous => previous === row.weekId ? '' : row.weekId)}
                           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPpcSelectedWeek(previous => previous === row.weekId ? '' : row.weekId); } }}
-                          className={`cursor-pointer transition ${ppcSelectedWeek === row.weekId ? 'bg-indigo-100 ring-2 ring-inset ring-indigo-400' : 'hover:bg-slate-50'}`}>
+                          className={`cursor-pointer transition ${ppcWeekInPeriod === row.weekId ? 'bg-indigo-100 ring-2 ring-inset ring-indigo-400' : 'hover:bg-slate-50'}`}>
                           <td className="p-2 border border-slate-300 text-center font-mono text-[10px] text-slate-800">{row.startDateStr}</td>
                           <td className="p-2 border border-slate-300 text-center font-mono text-[10px] text-slate-800">{row.endDateStr}</td>
                           <td className="p-2 border border-slate-300 text-center font-bold text-slate-800">
@@ -6978,7 +6985,7 @@ Seja objetivo, técnico e use linguagem adequada para um gestor de obras. Máxim
               {/* PPC Evolution Line Chart */}
               <div className="bg-white p-5 rounded-2xl shadow-md border border-slate-200 flex flex-col">
                 <h3 className="text-xs font-black uppercase text-indigo-900 tracking-wider mb-2">Evolução do PPC</h3>
-                <p className="text-[10px] text-slate-500 mb-4">{ppcSelectedWeek ? `Semana selecionada: ${formatWeekId(ppcSelectedWeek)}` : 'Comportamento semanal de cumprimento de metas no período selecionado.'}</p>
+                <p className="text-[10px] text-slate-500 mb-4">{ppcWeekInPeriod ? `Semana selecionada: ${formatWeekId(ppcWeekInPeriod)}` : 'Comportamento semanal de cumprimento de metas no período selecionado.'}</p>
                 
                 {ppcEvolutionChart && ppcEvolutionChart.validPoints.length > 0 ? (
                   <div className="w-full overflow-hidden flex justify-center py-2">

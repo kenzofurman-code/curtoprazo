@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseExcelDate, formatDateBR, formatTimestamp, toLocalDateString } from '../src/dates.ts';
-import { calculatePpcDetail } from '../src/ppcDetail.ts';
+import { calculatePpcDetail, ppcPeriodWeeks } from '../src/ppcDetail.ts';
 
 for (const timezone of ['America/Sao_Paulo', 'UTC', 'Asia/Tokyo']) {
   test(`preserva datas do Excel, ISO e brasileiras em ${timezone}`, () => {
@@ -39,6 +39,22 @@ test('datas vazias ou inválidas não viram outra data válida', () => {
     assert.equal(parseExcelDate(value, '2026-11-03'), '2026-11-03');
     assert.equal(formatDateBR(value), '');
   }
+});
+
+test('o detalhamento PPC inclui a semana atual assim que ela é finalizada', () => {
+  const now = new Date(2026, 11, 4, 14);
+  const existing = ['2026-11-02', '2026-11-23', '2026-11-30', '2026-12-07'];
+
+  assert.deepEqual(ppcPeriodWeeks('four-weeks', now, existing), [
+    '2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'
+  ]);
+  assert.deepEqual(ppcPeriodWeeks('four-weeks', now, existing, true), [
+    '2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30'
+  ]);
+  assert.deepEqual(ppcPeriodWeeks('last-week', now, existing), ['2026-11-23']);
+  assert.deepEqual(ppcPeriodWeeks('last-week', now, existing, true), ['2026-11-30']);
+  assert.deepEqual(ppcPeriodWeeks('history', now, existing), ['2026-11-02', '2026-11-23']);
+  assert.deepEqual(ppcPeriodWeeks('history', now, existing, true), ['2026-11-02', '2026-11-23', '2026-11-30']);
 });
 
 test('timestamps preservam a conversão de horário local', () => {

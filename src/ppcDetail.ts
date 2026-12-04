@@ -44,15 +44,16 @@ export function teamsWithPlannedActivities(planning: any[], weeks: string[], tea
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const shiftWeek = (date: Date, weeks: number) => { const result = new Date(date); result.setDate(result.getDate() + 7 * weeks); return result; };
 
-export function ppcPeriodWeeks(period: PpcPeriod, now: Date, existingWeeks: string[]): string[] {
+export function ppcPeriodWeeks(period: PpcPeriod, now: Date, existingWeeks: string[], currentWeekFinalized = false): string[] {
   const current = new Date(now);
   current.setDate(current.getDate() - ((current.getDay() + 6) % 7));
   current.setHours(0, 0, 0, 0);
+  const lastWeek = currentWeekFinalized ? current : shiftWeek(current, -1);
   if (period !== 'history') {
     const count = period === 'four-weeks' ? 4 : 1;
-    return Array.from({ length: count }, (_, index) => dateKey(shiftWeek(current, index - count)));
+    return Array.from({ length: count }, (_, index) => dateKey(shiftWeek(lastWeek, index - count + 1)));
   }
-  const last = dateKey(shiftWeek(current, -1));
+  const last = dateKey(lastWeek);
   const weeks = [...new Set(existingWeeks.filter(week => /^\d{4}-\d{2}-\d{2}$/.test(week) && week <= last))].sort();
   return weeks.length ? weeks : [last];
 }
