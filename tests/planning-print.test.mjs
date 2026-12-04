@@ -35,14 +35,15 @@ function printPlanning(tasks, options = {}) {
   return { html, rows: JSON.parse(html.match(/var allRows=(.*);/)[1]) };
 }
 
-function renderPrintBody(html, actions = '') {
+function renderPrintBody(html, actions = '', documentOverrides = {}) {
   let body;
   const document = {
     addEventListener() {},
     querySelectorAll: () => [],
     getElementById: id => id === 'pb'
       ? { set innerHTML(value) { body = value; } }
-      : { style: {}, classList: { add() {}, remove() {} } }
+      : { style: {}, classList: { add() {}, remove() {} } },
+    ...documentOverrides
   };
   vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1] + '\n' + actions, { document, window: {} });
   return body;
@@ -97,4 +98,58 @@ test('impressão abre o pacote somente com apontamento individual e mantém as f
   const filteredAndSorted = renderPrintBody(detailed.html, "selectedTeams = ['Equipe A']; sk = 'activityName'; rt();");
   assert.match(filteredAndSorted, /Fachada C.*package-service.*Chapisco/);
   assert.doesNotMatch(filteredAndSorted, /Emboço|Limpeza/);
+});
+
+test('atalhos de impressão alternam as colunas e restauram os filtros anteriores ao desmarcar', () => {
+  const { html } = printPlanning([
+    { activityName: 'Chapisco', responsible: 'Equipe A' },
+    { activityName: 'Emboço', responsible: 'Equipe B' }
+  ], { getSimpleServiceInstruction: task => `Instrução ${task.activityName}` });
+  const columns = [...html.matchAll(/data-column="(\w+)"/g)].map(([, column]) => ({ dataset: { column }, checked: true }));
+  const presets = [...html.matchAll(/data-print-preset="(\w+)"/g)].map(([, printPreset]) => ({ dataset: { printPreset }, checked: false }));
+  const headerCells = Object.fromEntries(columns.map(input => [input.dataset.column, { style: { display: '' } }]));
+  const elements = { teamFilter: { value: 'Equipe A' }, serviceTextMode: { value: 'whatsapp' } };
+  const snapshots = [];
+  const documentOverrides = {
+    querySelectorAll(selector) {
+      if (selector === '.col-toggles input[data-column]') return columns;
+      if (selector === '.toolbar-actions input[data-print-preset]') return presets;
+      return headerCells[selector.slice(1)] ? [headerCells[selector.slice(1)]] : [];
+    },
+    getElementById(id) { return elements[id] ?? {}; },
+    capture(selectedTeams) {
+      snapshots.push({
+        checkedColumns: columns.filter(input => input.checked).map(input => input.dataset.column),
+        visibleHeaders: Object.keys(headerCells).filter(column => headerCells[column].style.display !== 'none'),
+        checkedPresets: presets.filter(input => input.checked).map(input => input.dataset.printPreset),
+        search: elements.teamFilter.value,
+        textMode: elements.serviceTextMode.value,
+        selectedTeams: Array.from(selectedTeams)
+      });
+    }
+  };
+  renderPrintBody(html, `
+    onFilterChange();
+    toggleSelectedTeam('Equipe A', true);
+    onServiceModeChange();
+    var teamColumn = document.querySelectorAll('.col-toggles input[data-column]').find(input => input.dataset.column === 'ct');
+    teamColumn.checked = false;
+    toggleCol('ct', false);
+    togglePrintPreset('planning', true);
+    document.capture(selectedTeams);
+    togglePrintPreset('realized', true);
+    document.capture(selectedTeams);
+    togglePrintPreset('realized', false);
+    document.capture(selectedTeams);
+  `, documentOverrides);
+
+  const [planning, realized, restored] = snapshots;
+  assert.deepEqual(planning.checkedColumns, ['ct', 'cs', 'cf', 'cp', 'cd']);
+  assert.deepEqual(realized.checkedColumns, ['ct', 'cs', 'cf', 'cb', 'cp', 'cpr', 'cdr', 'co']);
+  assert.deepEqual(restored.checkedColumns, columns.map(input => input.dataset.column).filter(column => column !== 'ct'));
+  for (const snapshot of snapshots) assert.deepEqual(snapshot.visibleHeaders, snapshot.checkedColumns);
+  assert.deepEqual(snapshots.map(snapshot => snapshot.checkedPresets), [['planning'], ['realized'], []]);
+  assert.deepEqual(snapshots.map(snapshot => snapshot.search), ['', '', 'Equipe A']);
+  assert.deepEqual(snapshots.map(snapshot => snapshot.textMode), ['default', 'default', 'whatsapp']);
+  assert.deepEqual(snapshots.map(snapshot => snapshot.selectedTeams), [[], [], ['Equipe A']]);
 });

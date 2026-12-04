@@ -4817,7 +4817,7 @@ const App = () => {
   .col-toggle{display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;font-size:10.5px;font-weight:700;color:#475569;padding:3px 9px;border-radius:6px;border:1.5px solid #e2e8f0;background:#f8fafc;transition:all .15s}
   .col-toggle input{accent-color:#4f46e5}
   .col-toggle:has(input:checked){background:#eef2ff;border-color:#a5b4fc;color:#3730a3}
-  .toolbar-actions{display:flex;gap:8px;margin-left:auto;flex-shrink:0}
+  .toolbar-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-left:auto}
   .btn-print{padding:8px 20px;background:#1e293b;color:#fff;border:none;border-radius:8px;font-size:11px;font-weight:900;cursor:pointer;transition:background .15s}
   .btn-print:hover{background:#334155}
   .print-control{display:flex;align-items:center;gap:6px;background:#f8fafc;padding:3px 9px;border-radius:6px;border:1.5px solid #e2e8f0;margin-top:4px}
@@ -4920,18 +4920,18 @@ const App = () => {
   <div class="toolbar no-print">
     <div class="toolbar-title">Configurar Impressao - Selecione as colunas a exibir:</div>
     <div class="col-toggles">
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('ct',this.checked)"> Equipe</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cn',this.checked)"> #</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cs',this.checked)"> Atividade</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cf',this.checked)"> Pavimento</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('ce',this.checked)"> Efetivo</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cb',this.checked)"> % Anterior</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cp',this.checked)"> Meta Planejada</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cd',this.checked)"> Dias Trabalhados</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cpr',this.checked)"> Progresso</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cdr',this.checked)"> Motivo de Atraso</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('co',this.checked)"> Observações</label>
-      <label class="col-toggle"><input type="checkbox" checked onchange="toggleCol('cst',this.checked)"> Status</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="ct" onchange="toggleCol(this.dataset.column,this.checked)"> Equipe</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cn" onchange="toggleCol(this.dataset.column,this.checked)"> #</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cs" onchange="toggleCol(this.dataset.column,this.checked)"> Atividade</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cf" onchange="toggleCol(this.dataset.column,this.checked)"> Pavimento</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="ce" onchange="toggleCol(this.dataset.column,this.checked)"> Efetivo</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cb" onchange="toggleCol(this.dataset.column,this.checked)"> % Anterior</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cp" onchange="toggleCol(this.dataset.column,this.checked)"> Meta Planejada</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cd" onchange="toggleCol(this.dataset.column,this.checked)"> Dias Trabalhados</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cpr" onchange="toggleCol(this.dataset.column,this.checked)"> Progresso</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cdr" onchange="toggleCol(this.dataset.column,this.checked)"> Motivo de Atraso</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="co" onchange="toggleCol(this.dataset.column,this.checked)"> Observações</label>
+      <label class="col-toggle"><input type="checkbox" checked data-column="cst" onchange="toggleCol(this.dataset.column,this.checked)"> Status</label>
     </div>
     <div class="print-control">
       <span class="print-control-label">Filtrar Equipe:</span>
@@ -4953,7 +4953,9 @@ const App = () => {
       <div class="team-color-panel" id="teamColorPanel"></div>
     </div>
     <div class="toolbar-actions">
-      <button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button>
+      <label class="col-toggle"><input type="checkbox" data-print-preset="planning" onchange="togglePrintPreset(this.dataset.printPreset,this.checked)"> Planejamento próxima semana</label>
+      <label class="col-toggle"><input type="checkbox" data-print-preset="realized" onchange="togglePrintPreset(this.dataset.printPreset,this.checked)"> Realizado semana anterior</label>
+      <button type="button" class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button>
     </div>
   </div>
   <div class="page-header">
@@ -5007,6 +5009,11 @@ var hiddenCols={};
 var filterText='';
 var selectedTeams=[];
 var serviceTextMode='default';
+var printPresets={
+  planning:['ct','cs','cf','cp','cd'],
+  realized:['ct','cs','cf','cb','cp','cpr','cdr','co']
+};
+var previousPrintSetup=null;
 var teamPalette=['#facc15','#22c55e','#3b82f6','#ef4444','#a855f7','#f97316','#14b8a6','#ec4899','#6366f1','#84cc16','#06b6d4','#d946ef'];
 var teamColors={};
 teamOptions.forEach(function(team,idx){teamColors[team]=teamPalette[idx%teamPalette.length];});
@@ -5142,6 +5149,35 @@ function rt(){var sorted=allRows.slice();
 function toggleCol(c,v){
   hiddenCols[c]=!v;
   document.querySelectorAll('.'+c).forEach(function(e){e.style.display=v?'':'none';});
+}
+function togglePrintPreset(preset,enabled){
+  var columns=document.querySelectorAll('.col-toggles input[data-column]');
+  var teamSearch=document.getElementById('teamFilter');
+  var textMode=document.getElementById('serviceTextMode');
+  if(enabled&&!previousPrintSetup){
+    previousPrintSetup={
+      columns:Array.from(columns).filter(function(input){return input.checked;}).map(function(input){return input.dataset.column;}),
+      teamSearch:teamSearch.value,
+      selectedTeams:selectedTeams.slice(),
+      serviceTextMode:textMode.value
+    };
+  }
+  var setup=enabled?{columns:printPresets[preset],teamSearch:'',selectedTeams:[],serviceTextMode:'default'}:previousPrintSetup;
+  if(!setup)return;
+  document.querySelectorAll('.toolbar-actions input[data-print-preset]').forEach(function(input){
+    input.checked=enabled&&input.dataset.printPreset===preset;
+  });
+  columns.forEach(function(input){
+    input.checked=setup.columns.includes(input.dataset.column);
+    toggleCol(input.dataset.column,input.checked);
+  });
+  teamSearch.value=setup.teamSearch;
+  filterText=teamSearch.value.toLowerCase().trim();
+  selectedTeams=setup.selectedTeams;
+  textMode.value=serviceTextMode=setup.serviceTextMode;
+  if(!enabled)previousPrintSetup=null;
+  renderTeamPicker();
+  rt();
 }
 renderTeamPicker();
 renderTeamColors();
